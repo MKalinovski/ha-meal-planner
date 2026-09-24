@@ -1,0 +1,76 @@
+export_to_shopping:
+  name: Export plan to shopping list
+  description: >-
+    Aggregate the ingredients of every meal planned in a date range (scaled by
+    servings, merged by name + unit) and add them to a family_shopping
+    sub-list. Returns the target list id, the created item ids, and the count.
+  fields:
+    start_date:
+      name: Start date
+      description: First day of the range (YYYY-MM-DD). Defaults to today.
+      example: "2026-07-09"
+      selector:
+        date:
+    end_date:
+      name: End date
+      description: Last day of the range (YYYY-MM-DD). Defaults to start + 6 days.
+      example: "2026-07-15"
+      selector:
+        date:
+    list:
+      name: List
+      description: Target shopping sub-list name. Defaults to "This week".
+      example: This week
+      selector:
+        text:
+    exclude:
+      name: Exclude
+      description: >-
+        Aggregate line keys ("name|unit", lower-case) to leave out — the things
+        you already have. The Meals panel sends whatever you ticked off in the
+        shopping review.
+      example: '["salt|pinch", "olive oil|tbsp"]'
+      selector:
+        object:
+
+add_to_plan:
+  name: Add to plan
+  description: >-
+    Plan a recipe (looked up by title, case-insensitive) for a date and slot.
+    Replaces whatever was planned for that date+slot. Returns the entry id.
+  fields:
+    date:
+      name: Date
+      description: Day to plan (YYYY-MM-DD).
+      required: true
+      example: "2026-07-10"
+      selector:
+        date:
+    slot:
+      name: Slot
+      description: Meal slot.
+      required: true
+      example: dinner
+      selector:
+        select:
+          options:
+            - breakfast
+            - lunch
+            - dinner
+            - snack
+    recipe:
+      name: Recipe
+      description: Recipe title (case-insensitive).
+      required: true
+      example: Spaghetti Bolognese
+      selector:
+        text:
+    servings:
+      name: Servings
+      description: Planned servings. Defaults to the recipe's base servings.
+      example: 4
+      selector:
+        number:
+          min: 1
+          max: 20
+          mode: box

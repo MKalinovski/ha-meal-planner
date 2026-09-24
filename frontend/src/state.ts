@@ -1,0 +1,224 @@
+// Meal-planner domain state: mirrors manager.get_state (recipes + plan).
+
+export interface Ingredient {
+  name: string;
+  quantity: string | number;
+  unit: string;
+  category: string;
+  optional: boolean;
+}
+
+export interface Recipe {
+  id: string;
+  title: string;
+  description: string;
+  tags: string[];
+  servings: number;
+  prep_minutes: number;
+  cook_minutes: number;
+  ingredients: Ingredient[];
+  steps: string[];
+  nutrition: Record<string, number>;
+  /** Served media paths in gallery order; the first is the main photo. */
+  photos: string[];
+  source_url: string;
+  created_at: string;
+}
+
+/**
+ * What `import_url` gives back: a recipe read off a website but *not* saved.
+ * The fields match `add_recipe`'s payload, so it prefills the editor as-is.
+ * `photos` are already-stored media paths (the importer downloads the photo),
+ * unlike the editor's own photos, which are staged locally until save.
+ */
+export interface ImportResult {
+  draft: Omit<Recipe, "id" | "created_at">;
+  /** "json-ld" | "microdata" | "ai" — how the recipe was read. */
+  source: string;
+  /** Whether an AI task cleaned up / extracted the recipe (categories, etc.). */
+  used_ai: boolean;
+  /** Things the user should check: trimmed steps, no AI, missing method. */
+  warnings: string[];
+}
+
+export interface PlanEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  slot: string;
+  recipe_id: string;
+  servings: number;
+}
+
+/** One entry in the managed tag vocabulary. `name` is the identity. */
+export interface Tag {
+  name: string;
+  /** Empty means "derive the color from the name". */
+  color: string;
+  /** How many recipes carry it — the backend refuses to delete a tag in use. */
+  usage: number;
+}
+
+/** One merged shopping line from `meal_planner/aggregate`. */
+export interface AggregateItem {
+  /** Stable "name|unit" identity — what `export_to_shopping.exclude` takes. */
+  key: string;
+  name: string;
+  quantity: string | number;
+  unit: string;
+  category: string;
+  sources: string[];
+}
+
+export interface MealState {
+  recipes: Recipe[];
+  plan: PlanEntry[];
+  tags: Tag[];
+}
+
+export const EMPTY_STATE: MealState = { recipes: [], plan: [], tags: [] };
+
+export function recipesSorted(state: MealState): Recipe[] {
+  return [...state.recipes].sort((a, b) => a.title.localeCompare(b.title));
+}
+
+export function recipeById(state: MealState, id: string): Recipe | undefined {
+  return state.recipes.find((r) => r.id === id);
+}
+
+/** Every tag used by any recipe, de-duplicated and sorted. */
+export function allTags(state: MealState): string[] {
+  return [...new Set(state.recipes.flatMap((r) => r.tags))].sort();
+}
+
+/**
+ * Tags offered in the filter bar: the managed vocabulary in its own order,
+ * then any tag a recipe still carries that isn't in the vocabulary — so a tag
+ * that predates the vocabulary stays filterable instead of quietly vanishing.
+ */
+export function filterableTags(state: MealState): string[] {
+  const vocab = state.tags.map((t) => t.name);
+  const known = new Set(vocab.map((n) => n.toLowerCase()));
+  const strays = allTags(state).filter((t) => !known.has(t.toLowerCase()));
+  return [...vocab, ...strays];
+}
+
+/** The color for a tag string: the vocabulary's override, else derived. */
+export function tagColor(state: MealState, name: string): string {
+  const known = state.tags.find((t) => t.name.toLowerCase() === name.toLowerCase());
+  return known?.color || colorFor(name);
+}
+
+export function isoDate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** ISO dates for today..today+6. */
+export function weekDates(): string[] {
+  const out: string[] = [];
+  const now = new Date();
+  for (let i = 0; i < 7; i++) {
+    out.push(isoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + i)));
+  }
+  return out;
+}
+
+export function planFor(state: MealState, date: string, slot: string): PlanEntry | undefined {
+  return state.plan.find((e) => e.date === date && e.slot === slot);
+}
+
+export function dayLabel(iso: string): string {
+  const d = new Date(iso + "T00:00:00");
+  return Number.isNaN(d.getTime())
+    ? iso
+    : d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+}
+
+/** "Today" / "Tomorrow" / weekday name, for the planner's day cards. */
+export function relativeDayLabel(iso: string, index: number): string {
+  if (index === 0) return "Today";
+  if (index === 1) return "Tomorrow";
+  const d = new Date(iso + "T00:00:00");
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { weekday: "long" });
+}
+
+/** "Jul 10" — the small date under a planner day label. */
+export function shortDate(iso: string): string {
+  const d = new Date(iso + "T00:00:00");
+  return Number.isNaN(d.getTime())
+    ? iso
+    : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+/** Trim float noise for display: 2.0 -> "2", 1.333 -> "1.3". */
+export function fmtQty(n: number): string {
+  const r = Math.round(n * 10) / 10;
+  return String(r);
+}
+
+/**
+ * Join an amount and its unit, without saying the unit twice. Free-text
+ * quantities often already carry it ("a pinch" + unit "pinch"), and "a pinch
+ * pinch" is not something anyone wants to read on a shopping list.
+ */
+function withUnit(quantity: string, unit: string): string {
+  if (!unit) return quantity;
+  if (!quantity) return unit;
+  const q = quantity.toLowerCase();
+  const u = unit.toLowerCase();
+  return q === u || q.endsWith(` ${u}`) ? quantity : `${quantity} ${unit}`;
+}
+
+/**
+ * A quantity scaled to `servings`. Non-numeric quantities ("a pinch") are
+ * inherently unscalable, so they pass straight through — same rule the backend
+ * aggregator uses, which keeps the detail view and the shopping list agreeing.
+ */
+export function scaledQuantity(ing: Ingredient, scale: number): string {
+  const raw = String(ing.quantity).trim();
+  const n = typeof ing.quantity === "number" ? ing.quantity : Number(raw);
+  const text = raw === "" || Number.isNaN(n) ? raw : fmtQty(n * scale);
+  return withUnit(text, ing.unit);
+}
+
+/** How a merged shopping line renders its amount. */
+export function aggregateQuantity(item: AggregateItem): string {
+  return withUnit(String(item.quantity).trim(), item.unit);
+}
+
+const NUTRIENTS: Array<[key: string, label: string]> = [
+  ["calories", "kcal"],
+  ["protein", "protein g"],
+  ["carbs", "carbs g"],
+  ["fat", "fat g"],
+];
+
+/** Nutrition tiles present on this recipe; empty when it has no data at all. */
+export function nutritionTiles(recipe: Recipe): Array<{ label: string; value: number }> {
+  return NUTRIENTS.filter(([k]) => typeof recipe.nutrition?.[k] === "number").map(([k, label]) => ({
+    label,
+    value: recipe.nutrition[k],
+  }));
+}
+
+// Deterministic accent colors for tags, categories and photo placeholders. These
+// are decorative identity colors (like avatar colors), not theme colors — every
+// structural color in the UI still comes from an HA CSS custom property.
+export const PALETTE = [
+  "#4fd1c5",
+  "#7c93ff",
+  "#ff8a65",
+  "#ba68c8",
+  "#ffca42",
+  "#81c784",
+  "#4fc3f7",
+  "#f06292",
+  "#90a4ae",
+];
+export const ON_ACCENT = "#0d1013";
+
+export function colorFor(key: string): string {
+  if (!key) return PALETTE[PALETTE.length - 1];
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
+  return PALETTE[Math.abs(h) % PALETTE.length];
+}

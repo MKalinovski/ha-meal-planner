@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+.venv/
+venv/
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Frontend dev deps (the BUILT bundle in custom_components/*/frontend/*.js IS committed so HACS ships it)
+frontend/node_modules/
+*.tsbuildinfo
+
+# Never commit secrets / local config
+.env
+secrets.yaml
+*.db
+*.log

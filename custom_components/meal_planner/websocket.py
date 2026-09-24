@@ -1,0 +1,329 @@
+"""WebSocket API — the frontend<->backend contract.
+
+`subscribe` streams the full state to a client and re-pushes it on every change
+(so every open panel/card stays in sync live). The mutation commands change the
+store; the resulting update signal fans out to all subscribers, so mutations
+don't need to return state themselves. `aggregate` is a read: it returns the
+merged shopping lines for a date range without touching the store. `sign_media`
+turns stored photo paths into signed URLs a plain `<img>` tag can load.
+`import_url` reads a recipe off a website and returns it as an unsaved draft.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.components.http.auth import async_sign_path
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+from .const import (
+    DATA_MANAGER,
+    DOMAIN,
+    MEDIA_URL_BASE,
+    SIGNAL_UPDATE,
+    SIGNED_URL_TTL,
+)
+from .manager import MealManager
+from .media import async_remove_media
+from .recipe_import import async_import_recipe
+
+_WS_REGISTERED = f"{DOMAIN}_ws_registered"
+
+# Loose voluptuous shapes; the manager does the real normalization/validation.
+_INGREDIENTS = [dict]
+_STEPS = [str]
+_TAGS = [str]
+_PHOTOS = [str]
+
+
+@callback
+def async_register_websockets(hass: HomeAssistant) -> None:
+    if hass.data.get(_WS_REGISTERED):
+        return
+    for handler in (
+        ws_subscribe,
+        ws_add_recipe,
+        ws_update_recipe,
+        ws_delete_recipe,
+        ws_set_plan,
+        ws_remove_plan,
+        ws_aggregate,
+        ws_sign_media,
+        ws_add_tag,
+        ws_update_tag,
+        ws_delete_tag,
+        ws_import_url,
+    ):
+        websocket_api.async_register_command(hass, handler)
+    hass.data[_WS_REGISTERED] = True
+
+
+def _manager(hass: HomeAssistant) -> MealManager:
+    return hass.data[DOMAIN][DATA_MANAGER]
+
+
+def _ok(
+    connection: websocket_api.ActiveConnection, msg: dict[str, Any], **extra: Any
+) -> None:
+    connection.send_result(msg["id"], extra or None)
+
+
+@callback
+def _cleanup(hass: HomeAssistant, paths: list[str]) -> None:
+    """Delete now-orphaned photo files off the event loop."""
+    if paths:
+        hass.async_create_task(async_remove_media(hass, paths))
+
+
+def _guarded(func):
+    """Turn manager KeyError/ValueError into a WS error instead of a crash."""
+
+    @callback
+    def wrapper(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        try:
+            func(hass, connection, msg)
+        except (KeyError, ValueError) as err:
+            # str(KeyError) re-quotes its argument ("\"unknown tag: 'x'\""), and
+            # these messages are shown to the user verbatim.
+            reason = err.args[0] if isinstance(err, KeyError) and err.args else str(err)
+            connection.send_error(
+                msg["id"], websocket_api.const.ERR_INVALID_FORMAT, str(reason)
+            )
+
+    return wrapper
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
+@callback
+def ws_subscribe(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    manager = _manager(hass)
+
+    @callback
+    def _push() -> None:
+        connection.send_message(
+            websocket_api.event_message(msg["id"], {"state": manager.get_state()})
+        )
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
+        hass, SIGNAL_UPDATE, _push
+    )
+    connection.send_result(msg["id"])
+    _push()  # initial snapshot
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/add_recipe",
+        vol.Required("title"): str,
+        vol.Optional("description"): str,
+        vol.Optional("tags"): _TAGS,
+        vol.Optional("servings"): int,
+        vol.Optional("prep_minutes"): int,
+        vol.Optional("cook_minutes"): int,
+        vol.Optional("ingredients"): _INGREDIENTS,
+        vol.Optional("steps"): _STEPS,
+        vol.Optional("nutrition"): dict,
+        vol.Optional("photos"): _PHOTOS,
+        vol.Optional("source_url"): str,
+    }
+)
+@_guarded
+def ws_add_recipe(hass, connection, msg):
+    fields = {k: v for k, v in msg.items() if k not in ("id", "type", "title")}
+    recipe_id = _manager(hass).add_recipe(msg["title"], **fields)
+    _ok(connection, msg, recipe_id=recipe_id)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/update_recipe",
+        vol.Required("recipe_id"): str,
+        vol.Optional("title"): str,
+        vol.Optional("description"): str,
+        vol.Optional("tags"): _TAGS,
+        vol.Optional("servings"): int,
+        vol.Optional("prep_minutes"): int,
+        vol.Optional("cook_minutes"): int,
+        vol.Optional("ingredients"): _INGREDIENTS,
+        vol.Optional("steps"): _STEPS,
+        vol.Optional("nutrition"): dict,
+        vol.Optional("photos"): _PHOTOS,
+        vol.Optional("source_url"): str,
+    }
+)
+@_guarded
+def ws_update_recipe(hass, connection, msg):
+    manager = _manager(hass)
+    recipe_id = msg["recipe_id"]
+    fields = {k: v for k, v in msg.items() if k not in ("id", "type", "recipe_id")}
+
+    before = list(manager.data.recipes[recipe_id].photos) if recipe_id in manager.data.recipes else []
+    manager.update_recipe(recipe_id, **fields)
+
+    # A photo dropped from the gallery leaves its file behind; delete it.
+    if "photos" in fields:
+        kept = set(manager.data.recipes[recipe_id].photos)
+        _cleanup(hass, [p for p in before if p not in kept])
+
+    _ok(connection, msg)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/delete_recipe", vol.Required("recipe_id"): str}
+)
+@_guarded
+def ws_delete_recipe(hass, connection, msg):
+    orphaned = _manager(hass).delete_recipe(msg["recipe_id"])
+    _cleanup(hass, orphaned)
+    _ok(connection, msg)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_plan",
+        vol.Required("date"): str,
+        vol.Required("slot"): str,
+        vol.Required("recipe_id"): str,
+        vol.Optional("servings"): int,
+    }
+)
+@_guarded
+def ws_set_plan(hass, connection, msg):
+    entry_id = _manager(hass).set_plan(
+        msg["date"], msg["slot"], msg["recipe_id"], msg.get("servings")
+    )
+    _ok(connection, msg, entry_id=entry_id)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/remove_plan", vol.Required("entry_id"): str}
+)
+@_guarded
+def ws_remove_plan(hass, connection, msg):
+    _manager(hass).remove_plan(msg["entry_id"])
+    _ok(connection, msg)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/aggregate",
+        vol.Required("start_date"): str,
+        vol.Required("end_date"): str,
+    }
+)
+@_guarded
+def ws_aggregate(hass, connection, msg):
+    items = _manager(hass).aggregate(msg["start_date"], msg["end_date"])
+    _ok(connection, msg, items=items)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/add_tag",
+        vol.Required("name"): str,
+        vol.Optional("color"): str,
+    }
+)
+@_guarded
+def ws_add_tag(hass, connection, msg):
+    _manager(hass).add_tag(msg["name"], msg.get("color", ""))
+    _ok(connection, msg)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/update_tag",
+        vol.Required("name"): str,
+        vol.Optional("new_name"): str,
+        vol.Optional("color"): str,
+    }
+)
+@_guarded
+def ws_update_tag(hass, connection, msg):
+    _manager(hass).update_tag(msg["name"], msg.get("new_name"), msg.get("color"))
+    _ok(connection, msg)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/delete_tag", vol.Required("name"): str}
+)
+@_guarded
+def ws_delete_tag(hass, connection, msg):
+    _manager(hass).delete_tag(msg["name"])
+    _ok(connection, msg)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/import_url",
+        vol.Required("url"): str,
+        vol.Optional("use_ai", default=True): bool,
+        vol.Optional("ai_entity_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_import_url(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Read a recipe off a URL and return it as an unsaved draft.
+
+    Deliberately does not touch the store: the panel prefills its editor with
+    the draft so the user reviews a scrape before it becomes a recipe. Any photo
+    it downloads is stored immediately, so abandoning the editor orphans a file
+    — exactly as abandoning it after a manual upload does.
+    """
+    manager = _manager(hass)
+    try:
+        result = await async_import_recipe(
+            hass,
+            msg["url"],
+            use_ai=msg["use_ai"],
+            ai_entity_id=msg.get("ai_entity_id"),
+            known_tags=[tag.name for tag in manager.data.tags],
+        )
+    except (HomeAssistantError, ValueError) as err:
+        connection.send_error(msg["id"], "import_failed", str(err))
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/sign_media", vol.Required("paths"): _PHOTOS}
+)
+@callback
+def ws_sign_media(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Sign stored photo paths so `<img src>` can load them without a token.
+
+    Paths outside our media view are ignored rather than signed — signing is a
+    capability grant, and it should only ever cover this integration's photos.
+    """
+    urls = {
+        path: async_sign_path(
+            hass,
+            path,
+            SIGNED_URL_TTL,
+            refresh_token_id=connection.refresh_token_id,
+        )
+        for path in msg["paths"]
+        if path.startswith(f"{MEDIA_URL_BASE}/")
+    }
+    connection.send_result(msg["id"], {"urls": urls})
