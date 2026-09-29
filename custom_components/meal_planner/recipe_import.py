@@ -845,6 +845,13 @@ def _page_text(html: str) -> str:
 # AI (optional, via whatever provider the user configured)
 # ---------------------------------------------------------------------------
 
+# HA 2026.10 swapped voluptuous for probatio, and ai_task providers now render
+# `structure` with probatio.to_openapi, which rejects a voluptuous schema.
+try:
+    import probatio as _s
+except ImportError:
+    _s = vol
+
 _TEXT = selector.selector({"text": None})
 _BOOL = selector.selector({"boolean": None})
 
@@ -853,54 +860,54 @@ def _number(minimum: int, maximum: int) -> Any:
     return selector.selector({"number": {"min": minimum, "max": maximum}})
 
 
-_INGREDIENT_SCHEMA = vol.Schema(
+_INGREDIENT_SCHEMA = _s.Schema(
     {
-        vol.Required("name", description="Ingredient name only, no quantity or unit"): _TEXT,
-        vol.Required(
+        _s.Required("name", description="Ingredient name only, no quantity or unit"): _TEXT,
+        _s.Required(
             "quantity",
             description=(
                 "The amount as a number, e.g. '250'. Use free text like 'a pinch' "
                 "or '2-3' only when it genuinely is not one number. Empty if none."
             ),
         ): _TEXT,
-        vol.Required(
+        _s.Required(
             "unit",
             description="Unit, e.g. g, kg, ml, l, tsp, tbsp, cup, clove, can. Empty if none.",
         ): _TEXT,
-        vol.Required(
+        _s.Required(
             "category",
             description=f"Exactly one of: {', '.join(INGREDIENT_CATEGORIES)}",
         ): selector.selector({"select": {"options": list(INGREDIENT_CATEGORIES)}}),
-        vol.Required(
+        _s.Required(
             "optional", description="True if garnish, to taste, or marked optional"
         ): _BOOL,
     }
 )
 
-_NORMALIZE_SCHEMA = vol.Schema(
+_NORMALIZE_SCHEMA = _s.Schema(
     {
-        vol.Required(
+        _s.Required(
             "ingredients",
             description="One entry per input line, same order, same count",
-        ): vol.All([_INGREDIENT_SCHEMA]),
-        vol.Optional(
+        ): _s.All([_INGREDIENT_SCHEMA]),
+        _s.Optional(
             "tags", description="2-5 short lowercase recipe tags"
-        ): vol.All([_TEXT]),
+        ): _s.All([_TEXT]),
     }
 )
 
-_EXTRACT_SCHEMA = vol.Schema(
+_EXTRACT_SCHEMA = _s.Schema(
     {
-        vol.Required("title", description="The dish name"): _TEXT,
-        vol.Optional("description", description="One or two sentences"): _TEXT,
-        vol.Required("servings", description="How many people it serves"): _number(1, 99),
-        vol.Optional("prep_minutes", description="Prep time in minutes"): _number(0, 1440),
-        vol.Optional("cook_minutes", description="Cook time in minutes"): _number(0, 1440),
-        vol.Required("ingredients", description="Every ingredient"): vol.All(
+        _s.Required("title", description="The dish name"): _TEXT,
+        _s.Optional("description", description="One or two sentences"): _TEXT,
+        _s.Required("servings", description="How many people it serves"): _number(1, 99),
+        _s.Optional("prep_minutes", description="Prep time in minutes"): _number(0, 1440),
+        _s.Optional("cook_minutes", description="Cook time in minutes"): _number(0, 1440),
+        _s.Required("ingredients", description="Every ingredient"): _s.All(
             [_INGREDIENT_SCHEMA]
         ),
-        vol.Required("steps", description="The method, one entry per step"): vol.All([_TEXT]),
-        vol.Optional("tags", description="2-5 short lowercase tags"): vol.All([_TEXT]),
+        _s.Required("steps", description="The method, one entry per step"): _s.All([_TEXT]),
+        _s.Optional("tags", description="2-5 short lowercase tags"): _s.All([_TEXT]),
     }
 )
 
@@ -953,7 +960,7 @@ async def _ai_generate(
     entity_id: str | None,
     task_name: str,
     instructions: str,
-    structure: vol.Schema,
+    structure: Any,
 ) -> dict[str, Any]:
     """Run one `ai_task` data generation and return its object."""
     from homeassistant.components import ai_task  # noqa: PLC0415 - optional dependency
