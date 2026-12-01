@@ -38,6 +38,39 @@ every change.
 | Calendar entity | `calendar.py` |
 | Planned-this-week sensor | `sensor.py` |
 | Frontend (Lit/TS) | `frontend/src/` → `.../frontend/meal_planner.js` |
+| Recipe catalog: fetch, files, refresh schedule | `catalog.py` |
+| Recipe catalog: record shapes + faceted search (no HA imports) | `catalog_index.py` |
+| Country names / demonyms / ISO codes (generated) | `countries.py` ← `tools/gen_countries.py` |
+
+### Recipe catalog (backend; the "Odkrywaj" panel tab is next)
+
+Other people's recipes and dish ideas, searched together with your own:
+
+- **TheMealDB** — ~790 full recipes (ingredients with measures, method, photo)
+  from ~60 countries, via the free key `1`.
+- **Wikidata** — ~2500 dishes with a country of origin from ~160 countries,
+  CC0. Name, photo and a Wikipedia link only — "ideas", not recipes.
+
+Nothing is downloaded until the catalog is first used (the first
+`catalog_search`). After that a check every 6 h refetches TheMealDB weekly and
+Wikidata monthly. A source is replaced only by a complete, non-empty fetch, so a
+failed refresh keeps the previous data. Files live in
+`config/meal_planner/catalog/` (~3 MB), never in the Store, and are not part of
+this repo.
+
+WebSocket commands:
+
+| Command | Does |
+|---|---|
+| `meal_planner/catalog_search` | `query`, `countries[]` (ISO alpha-2, any of), `tags[]` (all of), `sources[]` (`mine`/`mealdb`/`wikidata`), `include[]`/`exclude[]` (ingredient terms), `max_minutes`, `sort` (`default`/`title`/`random`+`seed`), `offset`, `limit` (≤200) → `items`, `total`, `facets` (`country`, `tag`, `source`, each counted without its own filter), `status` |
+| `meal_planner/catalog_get` | `ref` → the full record (ingredient lines, steps, links; own recipes include `recipe`) |
+| `meal_planner/catalog_status` | counts, fetch dates, errors, refresh in progress |
+| `meal_planner/catalog_refresh` | start a refresh now (`force`, `sources[]`); `started: false` if one is running |
+| `meal_planner/catalog_subscribe` | pushes `status` on every change (download progress) |
+
+TheMealDB is English, and its titles stay English for now. It has no cooking
+times, so `max_minutes` matches only your own recipes. Plan:
+`docs/meal-discover.md` in the suite repo.
 
 ### Ingredient aggregation
 

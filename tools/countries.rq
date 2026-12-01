@@ -1,0 +1,8 @@
+SELECT ?iso ?num ?en (GROUP_CONCAT(DISTINCT ?dem; separator="|") AS ?dems) (GROUP_CONCAT(DISTINCT ?alt; separator="|") AS ?alts) WHERE {
+  ?c wdt:P297 ?iso .
+  FILTER NOT EXISTS { ?c wdt:P576 [] }
+  OPTIONAL { ?c wdt:P299 ?num }
+  OPTIONAL { ?c rdfs:label ?en FILTER(lang(?en)="en") }
+  OPTIONAL { ?c wdt:P1549 ?dem FILTER(lang(?dem)="en") }
+  OPTIONAL { ?c skos:altLabel ?alt FILTER(lang(?alt)="en") }
+} GROUP BY ?iso ?num ?en ORDER BY ?iso

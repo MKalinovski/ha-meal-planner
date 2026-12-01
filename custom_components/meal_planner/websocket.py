@@ -7,6 +7,11 @@ don't need to return state themselves. `aggregate` is a read: it returns the
 merged shopping lines for a date range without touching the store. `sign_media`
 turns stored photo paths into signed URLs a plain `<img>` tag can load.
 `import_url` reads a recipe off a website and returns it as an unsaved draft.
+
+The `catalog_*` commands front the recipe catalog (catalog.py): a paged,
+faceted search over own recipes + TheMealDB + Wikidata, the full record behind
+a result, and the download status. The catalog is never part of the
+`subscribe` snapshot — it's megabytes — so the panel queries it per page.
 """
 
 from __future__ import annotations
@@ -21,10 +26,16 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from .catalog import REMOTE_SOURCES, CatalogManager
+from .catalog_index import SOURCES
 from .const import (
+    CATALOG_PAGE_DEFAULT,
+    CATALOG_PAGE_MAX,
+    DATA_CATALOG,
     DATA_MANAGER,
     DOMAIN,
     MEDIA_URL_BASE,
+    SIGNAL_CATALOG_UPDATE,
     SIGNAL_UPDATE,
     SIGNED_URL_TTL,
 )
@@ -58,6 +69,11 @@ def async_register_websockets(hass: HomeAssistant) -> None:
         ws_update_tag,
         ws_delete_tag,
         ws_import_url,
+        ws_catalog_search,
+        ws_catalog_get,
+        ws_catalog_status,
+        ws_catalog_refresh,
+        ws_catalog_subscribe,
     ):
         websocket_api.async_register_command(hass, handler)
     hass.data[_WS_REGISTERED] = True
@@ -65,6 +81,10 @@ def async_register_websockets(hass: HomeAssistant) -> None:
 
 def _manager(hass: HomeAssistant) -> MealManager:
     return hass.data[DOMAIN][DATA_MANAGER]
+
+
+def _catalog(hass: HomeAssistant) -> CatalogManager:
+    return hass.data[DOMAIN][DATA_CATALOG]
 
 
 def _ok(
@@ -327,3 +347,133 @@ def ws_sign_media(
         if path.startswith(f"{MEDIA_URL_BASE}/")
     }
     connection.send_result(msg["id"], {"urls": urls})
+
+
+# ---------------------------------------------------------------------------
+# Recipe catalog
+# ---------------------------------------------------------------------------
+
+_SEARCH_PARAMS = (
+    "query",
+    "countries",
+    "tags",
+    "sources",
+    "include",
+    "exclude",
+    "sort",
+    "seed",
+    "offset",
+    "limit",
+)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/catalog_search",
+        vol.Optional("query", default=""): str,
+        vol.Optional("countries", default=[]): [str],
+        vol.Optional("tags", default=[]): [str],
+        vol.Optional("sources", default=[]): [vol.In(SOURCES)],
+        vol.Optional("include", default=[]): [str],
+        vol.Optional("exclude", default=[]): [str],
+        vol.Optional("max_minutes"): vol.All(int, vol.Range(min=1)),
+        vol.Optional("sort", default="default"): vol.In(("default", "title", "random")),
+        vol.Optional("seed", default=0): int,
+        vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0)),
+        vol.Optional("limit", default=CATALOG_PAGE_DEFAULT): vol.All(
+            int, vol.Range(min=0, max=CATALOG_PAGE_MAX)
+        ),
+    }
+)
+@callback
+def ws_catalog_search(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """One page of own recipes + catalog, with facets for the map and chips.
+
+    The first search ever is what starts the catalog download; until it lands
+    the results hold only the user's own recipes, and `status` says so.
+    """
+    catalog = _catalog(hass)
+    catalog.async_ensure()
+    result = catalog.search(
+        **{key: msg[key] for key in _SEARCH_PARAMS},
+        max_minutes=msg.get("max_minutes"),
+    )
+    connection.send_result(msg["id"], {**result, "status": catalog.status()})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/catalog_get", vol.Required("ref"): str}
+)
+@callback
+def ws_catalog_get(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """The full record behind a search result: method, ingredient lines, links."""
+    try:
+        record = _catalog(hass).get(msg["ref"])
+    except KeyError as err:
+        connection.send_error(
+            msg["id"], websocket_api.const.ERR_NOT_FOUND, str(err.args[0] if err.args else err)
+        )
+        return
+    connection.send_result(msg["id"], record)
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/catalog_status"})
+@callback
+def ws_catalog_status(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    connection.send_result(msg["id"], _catalog(hass).status())
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/catalog_refresh",
+        vol.Optional("force", default=True): bool,
+        vol.Optional("sources"): [vol.In(REMOTE_SOURCES)],
+    }
+)
+@callback
+def ws_catalog_refresh(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Start a refresh in the background; `started` is False if one is running."""
+    catalog = _catalog(hass)
+    started = catalog.async_schedule_refresh(
+        force=msg["force"], sources=msg.get("sources")
+    )
+    connection.send_result(msg["id"], {"started": started, "status": catalog.status()})
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/catalog_subscribe"})
+@callback
+def ws_catalog_subscribe(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Push the catalog status on every change (download progress, new data)."""
+    catalog = _catalog(hass)
+
+    @callback
+    def _push() -> None:
+        connection.send_message(
+            websocket_api.event_message(msg["id"], {"status": catalog.status()})
+        )
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
+        hass, SIGNAL_CATALOG_UPDATE, _push
+    )
+    connection.send_result(msg["id"])
+    _push()

@@ -91,6 +91,35 @@ IMPORT_MAX_REDIRECTS = 5
 # Page text handed to the AI when a page carries no recipe markup at all.
 AI_TEXT_MAX_CHARS = 12000
 
+# Recipe catalog (other people's recipes + dish ideas). See catalog.py.
+#
+# Lives in config/<domain>/catalog/*.json, never in the Store: it's megabytes,
+# and the Store snapshot is pushed to every open panel on every change.
+CATALOG_SUBDIR = "catalog"
+CATALOG_FILE_SCHEMA = 1  # bump when the record shape changes; old files refetch
+MEALDB_API = "https://www.themealdb.com/api/json/v1/1"
+# TheMealDB has no "list everything" on the free key, but search-by-first-letter
+# returns full records with no 100-item cap. 26 requests = the whole database.
+MEALDB_LETTERS = "abcdefghijklmnopqrstuvwxyz"
+MEALDB_REQUEST_GAP = 0.25  # seconds between letters; be a polite guest
+WIKIDATA_SPARQL = "https://query.wikidata.org/sparql"
+# Wikimedia asks for a descriptive User-Agent and blocks generic library ones.
+CATALOG_USER_AGENT = "HomeAssistant-meal_planner/0.2 (recipe catalog; personal use)"
+CATALOG_TIMEOUT = 30  # seconds per TheMealDB request
+WIKIDATA_TIMEOUT = 90  # the dish query takes ~30 s; WDQS gives up at 60
+CATALOG_MAX_BYTES = 16 * 1024 * 1024
+# How old a source may get before the next check refetches it.
+CATALOG_MAX_AGE: dict[str, timedelta] = {
+    "mealdb": timedelta(days=7),
+    "wikidata": timedelta(days=30),
+}
+# How often to look for stale sources. Also the retry delay after a failure.
+CATALOG_CHECK_INTERVAL = timedelta(hours=6)
+CATALOG_PAGE_DEFAULT = 48
+CATALOG_PAGE_MAX = 200
+DATA_CATALOG = "catalog"
+SIGNAL_CATALOG_UPDATE = f"{DOMAIN}_catalog_update"
+
 # Suggested ingredient categories. family_shopping stores categories as free
 # text, so this is a vocabulary rather than a constraint — but pinning the
 # importer to it keeps `export_to_shopping` merging tidily instead of scattering
