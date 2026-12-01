@@ -31,7 +31,7 @@ from collections import Counter
 from collections.abc import Iterable
 from typing import Any
 
-from .countries import COUNTRY_NAMES, country_code, fold
+from .countries import COUNTRY_ALIASES, COUNTRY_NAMES, country_code, fold
 
 SOURCE_MINE = "mine"
 SOURCE_MEALDB = "mealdb"
@@ -370,6 +370,23 @@ def mine_record(recipe: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+_country_words: dict[str, str] = {}
+
+
+def country_words(code: str) -> str:
+    """Every name the alias table knows for a country, English and Polish.
+
+    So "włochy", "włoska" and "italian" all find an Italian dish. Built on
+    first use: ~1600 aliases over ~250 codes.
+    """
+    if not _country_words:
+        grouped: dict[str, list[str]] = {}
+        for alias, alias_code in COUNTRY_ALIASES.items():
+            grouped.setdefault(alias_code, []).append(alias)
+        _country_words.update({c: " ".join(words) for c, words in grouped.items()})
+    return _country_words.get(code, "")
+
+
 def haystack(record: dict[str, Any]) -> str:
     """Everything a free-text query may match, folded once."""
     parts = [
@@ -381,6 +398,7 @@ def haystack(record: dict[str, Any]) -> str:
         *record.get("keywords", []),
         *record.get("ingredients", []),
         *(COUNTRY_NAMES.get(code, "") for code in record.get("countries", [])),
+        *(country_words(code) for code in record.get("countries", [])),
     ]
     return fold(" ".join(p for p in parts if p))
 

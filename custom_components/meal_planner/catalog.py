@@ -27,6 +27,11 @@ Rules this module keeps:
 
 The data shapes and the search live in `catalog_index.py`, which has no HA
 imports so it can be tested against real downloads on its own.
+
+`async_adopt` copies a catalog recipe into the user's own recipes — the only
+way one can be planned, because the plan and the shopping export work on
+`recipe_id` and categorized ingredient lines. The copy remembers its catalog
+`ref` in `Recipe.origin`, so adopting the same dish again reuses it.
 """
 
 from __future__ import annotations
@@ -73,12 +78,23 @@ from .const import (
     DOMAIN,
     MEALDB_API,
     MEALDB_LETTERS,
+    MEALDB_MEAL_URL,
     MEALDB_REQUEST_GAP,
+    MEALDB_SERVINGS,
     SIGNAL_CATALOG_UPDATE,
     WIKIDATA_SPARQL,
     WIKIDATA_TIMEOUT,
 )
 from .manager import MealManager
+from .recipe_import import (
+    _OPTIONAL_MARKERS,
+    _QUANTITY_RE,
+    _UNIT_LOOKUP,
+    _ai_normalize,
+    _download_photo,
+    _quantity_value,
+    _resolve_ai_entity,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -223,6 +239,75 @@ def _build_index(
 
 
 # ---------------------------------------------------------------------------
+# Adopting a catalog recipe
+# ---------------------------------------------------------------------------
+
+
+def mealdb_ingredient(name: str, measure: str) -> dict[str, Any]:
+    """One TheMealDB ingredient -> a `Recipe.ingredients` line.
+
+    TheMealDB keeps the name and the measure apart ("Red Onions",
+    "1 small finely diced"), which is a gift: the name is already clean, so only
+    the measure needs parsing. What follows the number and unit ("finely
+    diced", "chopped") is preparation, not shopping, and is dropped — the
+    method says it again, and keeping it in the name would stop "Red Onions"
+    from merging with "Red Onions" on the shopping list.
+
+    A measure without a leading number ("Juice of 1", "For frying") becomes a
+    free-text quantity, which the planner never scales or sums.
+    """
+    measure = " ".join(measure.split())
+    quantity: float | str = ""
+    unit = ""
+    if match := _QUANTITY_RE.match(measure):
+        quantity = _quantity_value(match.group("qty"))
+        head = match.group("rest").strip().split(" ", 1)[0]
+        # "175g/6oz" -> the metric half.
+        unit = _UNIT_LOOKUP.get(head.split("/", 1)[0].rstrip(".").casefold(), "")
+    elif measure:
+        canonical = _UNIT_LOOKUP.get(measure.rstrip(".").casefold())
+        if canonical:
+            unit = canonical  # a bare "pinch"
+        else:
+            quantity = measure
+    return {
+        "name": name,
+        "quantity": quantity,
+        "unit": unit,
+        "category": "",
+        "optional": any(marker in measure.casefold() for marker in _OPTIONAL_MARKERS),
+    }
+
+
+def mealdb_draft(record: dict[str, Any]) -> dict[str, Any]:
+    """A TheMealDB catalog record -> the fields `MealManager.add_recipe` takes."""
+    meal_id = record["ref"].partition(":")[2]
+    origin_url = MEALDB_MEAL_URL.format(id=meal_id)
+    return {
+        "title": record["title"],
+        "tags": list(record.get("tags", [])),
+        "servings": MEALDB_SERVINGS,
+        "ingredients": [
+            mealdb_ingredient(line["name"], line.get("measure", ""))
+            for line in record.get("lines", [])
+        ],
+        "steps": list(record.get("steps", [])),
+        "photos": [],
+        "source_url": record.get("source_url") or origin_url,
+        "country": (record.get("countries") or [""])[0],
+        "origin": {"ref": record["ref"], "url": origin_url},
+    }
+
+
+def mealdb_raw_lines(record: dict[str, Any]) -> list[str]:
+    """The lines as one string each — what the AI normalizer reads."""
+    return [
+        " ".join(f"{line.get('measure', '')} {line['name']}".split())
+        for line in record.get("lines", [])
+    ]
+
+
+# ---------------------------------------------------------------------------
 # Manager
 # ---------------------------------------------------------------------------
 
@@ -243,6 +328,8 @@ class CatalogManager:
         self._lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
         self._unsubs: list[Callable[[], None]] = []
+        # ref -> the adopt in flight, so a double click doesn't copy twice.
+        self._adopting: dict[str, asyncio.Task] = {}
 
     # ---- lifecycle -----------------------------------------------------
 
@@ -406,6 +493,74 @@ class CatalogManager:
         if record is None:
             raise KeyError(f"nie ma w katalogu: {ref}")
         return dict(record)
+
+    # ---- adopt -----------------------------------------------------------
+
+    async def async_adopt(self, ref: str, *, use_ai: bool = True) -> dict[str, Any]:
+        """Make sure catalog record `ref` exists as one of the user's recipes.
+
+        Returns `{recipe_id, created, used_ai, warnings}`. KeyError for an
+        unknown ref, ValueError for a Wikidata idea (it has no recipe to copy).
+        """
+        source, _, key = ref.partition(":")
+        if source == SOURCE_MINE:
+            if key not in self._meals.data.recipes:
+                raise KeyError(f"nie ma przepisu {key}")
+            return {"recipe_id": key, "created": False, "used_ai": False, "warnings": []}
+
+        record = self._by_ref.get(ref)
+        if record is None:
+            raise KeyError(f"nie ma w katalogu: {ref}")
+        if not record.get("has_recipe"):
+            raise ValueError(
+                "To tylko pomysł na danie, bez przepisu. Zaimportuj przepis z adresu "
+                "URL albo dodaj go ręcznie."
+            )
+        if existing := self._meals.find_recipe_by_origin(ref):
+            return {"recipe_id": existing.id, "created": False, "used_ai": False, "warnings": []}
+
+        if task := self._adopting.get(ref):
+            return await asyncio.shield(task)
+        task = self.hass.async_create_task(self._async_copy(record, use_ai=use_ai))
+        self._adopting[ref] = task
+        task.add_done_callback(lambda _: self._adopting.pop(ref, None))
+        # Shielded: a client that disconnects mid-copy must not leave half a copy.
+        return await asyncio.shield(task)
+
+    async def _async_copy(self, record: dict[str, Any], *, use_ai: bool) -> dict[str, Any]:
+        draft = mealdb_draft(record)
+        warnings: list[str] = []
+        used_ai = False
+
+        # The AI pass assigns shopping categories (and tidies names). It never
+        # blocks the copy: without it the lines just export under "inne".
+        entity = _resolve_ai_entity(self.hass, None) if use_ai else None
+        raw_lines = mealdb_raw_lines(record)
+        if entity and raw_lines:
+            known_tags = [tag.name for tag in self._meals.data.tags]
+            try:
+                await _ai_normalize(self.hass, entity, raw_lines, draft, known_tags)
+                used_ai = True
+            except (HomeAssistantError, ValueError, KeyError) as err:
+                _LOGGER.debug("AI normalization of %s failed: %s", record["ref"], err)
+                warnings.append(
+                    f"Porządkowanie składników przez AI nie powiodło się ({err}); "
+                    "kategorie zostały puste."
+                )
+        elif use_ai:
+            warnings.append(
+                "Bez encji zadań AI składniki nie mają kategorii — na liście zakupów "
+                "trafią do „inne”."
+            )
+
+        if record.get("image"):
+            if path := await _download_photo(self.hass, [record["image"]]):
+                draft["photos"] = [path]
+            else:
+                warnings.append("Nie udało się pobrać zdjęcia.")
+
+        recipe_id = self._meals.add_recipe(draft.pop("title"), **draft)
+        return {"recipe_id": recipe_id, "created": True, "used_ai": used_ai, "warnings": warnings}
 
     def status(self) -> dict[str, Any]:
         countries = {

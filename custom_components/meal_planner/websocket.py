@@ -74,6 +74,7 @@ def async_register_websockets(hass: HomeAssistant) -> None:
         ws_catalog_status,
         ws_catalog_refresh,
         ws_catalog_subscribe,
+        ws_catalog_adopt,
     ):
         websocket_api.async_register_command(hass, handler)
     hass.data[_WS_REGISTERED] = True
@@ -158,6 +159,8 @@ def ws_subscribe(
         vol.Optional("nutrition"): dict,
         vol.Optional("photos"): _PHOTOS,
         vol.Optional("source_url"): str,
+        vol.Optional("country"): str,
+        vol.Optional("origin"): dict,
     }
 )
 @_guarded
@@ -182,6 +185,8 @@ def ws_add_recipe(hass, connection, msg):
         vol.Optional("nutrition"): dict,
         vol.Optional("photos"): _PHOTOS,
         vol.Optional("source_url"): str,
+        vol.Optional("country"): str,
+        vol.Optional("origin"): dict,
     }
 )
 @_guarded
@@ -477,3 +482,38 @@ def ws_catalog_subscribe(
     )
     connection.send_result(msg["id"])
     _push()
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/catalog_adopt",
+        vol.Required("ref"): str,
+        vol.Optional("use_ai", default=True): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_catalog_adopt(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Copy a catalog recipe into the user's own (or find the earlier copy).
+
+    The panel follows it with `set_plan`: only own recipes can be planned,
+    because the plan and the shopping export need `recipe_id` and categorized
+    ingredient lines.
+    """
+    try:
+        result = await _catalog(hass).async_adopt(msg["ref"], use_ai=msg["use_ai"])
+    except KeyError as err:
+        connection.send_error(
+            msg["id"], websocket_api.const.ERR_NOT_FOUND, str(err.args[0] if err.args else err)
+        )
+        return
+    except ValueError as err:
+        connection.send_error(msg["id"], "not_a_recipe", str(err))
+        return
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "adopt_failed", str(err))
+        return
+    connection.send_result(msg["id"], result)

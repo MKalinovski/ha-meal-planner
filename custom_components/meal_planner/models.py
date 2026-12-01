@@ -31,6 +31,11 @@ class Recipe:
     # Served media paths in gallery order; the first one is the main photo.
     photos: list[str] = field(default_factory=list)
     source_url: str = ""
+    # Where the dish comes from: ISO 3166-1 alpha-2 ("PL"), "" = not set.
+    country: str = ""
+    # Set when the recipe was copied from the catalog: {"ref": "mealdb:52772",
+    # "url": ...}. `ref` is how a second "add to plan" finds the copy.
+    origin: dict[str, Any] = field(default_factory=dict)
     created_at: str = ""
 
 

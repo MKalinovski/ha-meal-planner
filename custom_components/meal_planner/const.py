@@ -117,6 +117,10 @@ CATALOG_MAX_AGE: dict[str, timedelta] = {
 CATALOG_CHECK_INTERVAL = timedelta(hours=6)
 CATALOG_PAGE_DEFAULT = 48
 CATALOG_PAGE_MAX = 200
+# TheMealDB never states servings; its recipes (mostly from BBC Good Food and
+# similar) are written for four. A copied recipe gets this as its base.
+MEALDB_SERVINGS = 4
+MEALDB_MEAL_URL = "https://www.themealdb.com/meal/{id}"
 DATA_CATALOG = "catalog"
 SIGNAL_CATALOG_UPDATE = f"{DOMAIN}_catalog_update"
 

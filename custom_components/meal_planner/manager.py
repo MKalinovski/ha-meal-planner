@@ -31,6 +31,7 @@ from .const import (
     STORAGE_KEY,
     STORAGE_VERSION,
 )
+from .countries import COUNTRY_NAMES
 from .models import MealData, PlanEntry, Recipe, Tag
 
 # Recipe fields the frontend/services may set besides the title.
@@ -46,7 +47,12 @@ RECIPE_FIELDS = {
     "nutrition",
     "photos",
     "source_url",
+    "country",
+    "origin",
 }
+
+# The only keys `Recipe.origin` keeps; everything is a string.
+_ORIGIN_KEYS = ("ref", "url")
 
 _SLOT_ORDER = {slot: i for i, slot in enumerate(SLOTS)}
 
@@ -129,6 +135,19 @@ def _clean_tags(raw: Any) -> list[str]:
         if tag and tag.casefold() not in {s.casefold() for s in seen}:
             seen.append(tag)
     return seen
+
+
+def _clean_country(raw: Any) -> str:
+    code = str(raw).strip().upper()
+    if code and code not in COUNTRY_NAMES:
+        raise ValueError(f"nieznany kod kraju: {raw!r}")
+    return code
+
+
+def _clean_origin(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        raise ValueError("origin must be an object")
+    return {k: str(raw[k]).strip() for k in _ORIGIN_KEYS if str(raw.get(k) or "").strip()}
 
 
 def _clean_servings(raw: Any) -> int:
@@ -235,6 +254,10 @@ class MealManager:
                 cleaned["steps"] = _clean_steps(value)
             elif key == "photos":
                 cleaned["photos"] = _clean_photos(value)
+            elif key == "country":
+                cleaned["country"] = _clean_country(value)
+            elif key == "origin":
+                cleaned["origin"] = _clean_origin(value)
             elif key == "nutrition":
                 if not isinstance(value, dict):
                     raise ValueError("nutrition must be an object")
@@ -262,6 +285,13 @@ class MealManager:
         target = _norm(title)
         return next(
             (r for r in self.data.recipes.values() if _norm(r.title) == target), None
+        )
+
+    @callback
+    def find_recipe_by_origin(self, ref: str) -> Recipe | None:
+        """The copy of catalog record `ref`, if it was copied before."""
+        return next(
+            (r for r in self.data.recipes.values() if r.origin.get("ref") == ref), None
         )
 
     @callback

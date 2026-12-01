@@ -42,7 +42,7 @@ every change.
 | Recipe catalog: record shapes + faceted search (no HA imports) | `catalog_index.py` |
 | Country names / demonyms / ISO codes (generated) | `countries.py` ← `tools/gen_countries.py` |
 
-### Recipe catalog (backend; the "Odkrywaj" panel tab is next)
+### Recipe catalog and the "Odkrywaj" tab
 
 Other people's recipes and dish ideas, searched together with your own:
 
@@ -67,6 +67,22 @@ WebSocket commands:
 | `meal_planner/catalog_status` | counts, fetch dates, errors, refresh in progress |
 | `meal_planner/catalog_refresh` | start a refresh now (`force`, `sources[]`); `started: false` if one is running |
 | `meal_planner/catalog_subscribe` | pushes `status` on every change (download progress) |
+| `meal_planner/catalog_adopt` | `ref` (+ `use_ai`) → copies a TheMealDB recipe into your recipes (photo, parsed ingredients, country, 4 servings; AI assigns shopping categories if an `ai_task` entity exists) and returns `{recipe_id, created, used_ai, warnings}`. A second adopt of the same dish reuses the copy (`Recipe.origin.ref`). Wikidata ideas are refused (`not_a_recipe`). |
+
+Recipes carry `country` (ISO alpha-2; set in the editor or the recipe view, or
+read from `recipeCuisine` on URL import — "Kuchnia włoska" → `IT`) and, for
+copies, `origin` (`ref`, `url`). The planner's "+ Dodaj posiłek" sheet lists
+catalog dishes under your own recipes; picking one copies it, then plans it.
+
+The **Odkrywaj** tab browses everything at once: own recipes, TheMealDB recipes
+and Wikidata ideas, 48 per page. Filters show facet counts and map one to one
+onto `catalog_search` (source, countries, tags, ingredients you have / don't
+want, time, order). The search text also matches country names in English and
+Polish ("włoska", "włochy", "italian"). Without a query the listing is a daily
+shuffle. A recipe card opens its ingredients and method with "Zapisz w moich"
+and "Dodaj do planu" (the copy is made only once a slot is picked); an idea
+opens its description, Wikipedia, a web search for a recipe, and "Dodaj
+przepis" (the editor with its name and country filled in).
 
 TheMealDB is English, and its titles stay English for now. It has no cooking
 times, so `max_minutes` matches only your own recipes. Plan:

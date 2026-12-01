@@ -22,6 +22,10 @@ export interface Recipe {
   /** Served media paths in gallery order; the first is the main photo. */
   photos: string[];
   source_url: string;
+  /** ISO 3166-1 alpha-2 ("PL"); "" = not set. */
+  country: string;
+  /** Set on recipes copied from the catalog: where the copy came from. */
+  origin: { ref?: string; url?: string };
   created_at: string;
 }
 
@@ -32,12 +36,84 @@ export interface Recipe {
  * unlike the editor's own photos, which are staged locally until save.
  */
 export interface ImportResult {
-  draft: Omit<Recipe, "id" | "created_at">;
+  draft: Omit<Recipe, "id" | "created_at" | "origin">;
   /** "json-ld" | "microdata" | "ai" — how the recipe was read. */
   source: string;
   /** Whether an AI task cleaned up / extracted the recipe (categories, etc.). */
   used_ai: boolean;
   /** Things the user should check: trimmed steps, no AI, missing method. */
+  warnings: string[];
+}
+
+/** One row of `meal_planner/catalog_search` — own recipes and catalog alike. */
+export interface CatalogItem {
+  /** "mealdb:52772" | "wd:Q12345" | "mine:<recipe id>" */
+  ref: string;
+  source: "mine" | "mealdb" | "wikidata";
+  title: string;
+  title_en: string;
+  countries: string[];
+  tags: string[];
+  /** 0 = unknown (TheMealDB never says). */
+  minutes: number;
+  /** Absolute thumbnail URL (catalog); "" for own recipes. */
+  thumb: string;
+  /** Stored media path (own recipes; sign before showing). */
+  photo: string;
+  /** False for Wikidata ideas: a dish name, no method. */
+  has_recipe: boolean;
+  recipe_id?: string;
+}
+
+export interface CatalogSourceStatus {
+  count: number;
+  fetched_at: string | null;
+  refreshing: boolean;
+  error: string;
+}
+
+export interface CatalogStatus {
+  enabled: boolean;
+  countries: number;
+  sources: Record<"mealdb" | "wikidata", CatalogSourceStatus>;
+}
+
+export interface CatalogSearchResult {
+  items: CatalogItem[];
+  total: number;
+  offset: number;
+  facets: {
+    country: Record<string, number>;
+    tag: Record<string, number>;
+    source: Record<string, number>;
+  };
+  status: CatalogStatus;
+}
+
+/** `meal_planner/catalog_get`: a search result plus its detail-only fields. */
+export interface CatalogRecord extends CatalogItem {
+  /** TheMealDB category ("Seafood"); "" otherwise. */
+  category?: string;
+  /** Full-size image URL (catalog). */
+  image?: string;
+  /** TheMealDB ingredient lines, measure as written ("800g", "1 pinch"). */
+  lines?: { name: string; measure: string }[];
+  steps?: string[];
+  youtube?: string;
+  source_url?: string;
+  /** Wikidata: a one-line description; own recipes: the recipe's description. */
+  description?: string;
+  wiki_url?: string;
+  /** Own recipes only: the recipe itself. */
+  recipe?: Recipe;
+}
+
+/** `meal_planner/catalog_adopt`: the own recipe that now stands for a catalog dish. */
+export interface AdoptResult {
+  recipe_id: string;
+  /** False when an earlier copy was reused. */
+  created: boolean;
+  used_ai: boolean;
   warnings: string[];
 }
 

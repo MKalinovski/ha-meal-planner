@@ -62,6 +62,7 @@ from .const import (
     INGREDIENT_CATEGORIES,
     MAX_UPLOAD_BYTES,
 )
+from .countries import cuisine_country
 from .media import async_store_image
 
 _LOGGER = logging.getLogger(__name__)
@@ -763,6 +764,19 @@ def _parse_ingredient_line(line: str) -> dict[str, Any]:
     }
 
 
+def _country(node: dict[str, Any]) -> str:
+    """`recipeCuisine` -> ISO alpha-2 ("Kuchnia włoska" -> "IT"), "" if unknown.
+
+    Sites write it every which way — "Polish", "kuchnia polska", "Polska,
+    Śląska" — and some put "Mediterranean" or "Asian", which is no country.
+    """
+    for entry in _as_list(node.get("recipeCuisine")):
+        for part in _text(entry).split(","):
+            if code := cuisine_country(part):
+                return code
+    return ""
+
+
 def _ingredients(value: Any) -> list[dict[str, Any]]:
     lines = (_parse_ingredient_line(_text(entry)) for entry in _as_list(value))
     return [line for line in lines if line.get("name")]
@@ -819,6 +833,7 @@ def _draft_from_node(
         "nutrition": _nutrition(node.get("nutrition")),
         "photos": [],
         "source_url": url,
+        "country": _country(node),
         # Stripped by the importer before the draft goes out.
         "_image_urls": images,
         "_trimmed": trimmed,
@@ -1100,6 +1115,7 @@ async def _ai_extract(
         "nutrition": {},
         "photos": [],
         "source_url": url,
+        "country": "",
         "_image_urls": _images(_og_image(html), url),
     }
 
