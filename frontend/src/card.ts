@@ -53,7 +53,7 @@ export class MealPlannerCard extends HaBaseElement implements LovelaceCard {
     const dates = weekDates();
     return html`
       <ha-card>
-        <div class="header">${this._config.title ?? "Meals this week"}</div>
+        <div class="header">${this._config.title ?? "Posiłki w tym tygodniu"}</div>
         <div class="card-content">
           ${dates.map((date) => {
             const entries = this._state.plan

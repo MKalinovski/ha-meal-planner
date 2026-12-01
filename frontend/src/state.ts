@@ -130,15 +130,15 @@ export function dayLabel(iso: string): string {
   const d = new Date(iso + "T00:00:00");
   return Number.isNaN(d.getTime())
     ? iso
-    : d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    : d.toLocaleDateString("pl", { weekday: "short", month: "short", day: "numeric" });
 }
 
 /** "Today" / "Tomorrow" / weekday name, for the planner's day cards. */
 export function relativeDayLabel(iso: string, index: number): string {
-  if (index === 0) return "Today";
-  if (index === 1) return "Tomorrow";
+  if (index === 0) return "Dziś";
+  if (index === 1) return "Jutro";
   const d = new Date(iso + "T00:00:00");
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { weekday: "long" });
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString("pl", { weekday: "long" });
 }
 
 /** "Jul 10" — the small date under a planner day label. */
@@ -146,7 +146,7 @@ export function shortDate(iso: string): string {
   const d = new Date(iso + "T00:00:00");
   return Number.isNaN(d.getTime())
     ? iso
-    : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    : d.toLocaleDateString("pl", { month: "short", day: "numeric" });
 }
 
 /** Trim float noise for display: 2.0 -> "2", 1.333 -> "1.3". */
@@ -187,9 +187,9 @@ export function aggregateQuantity(item: AggregateItem): string {
 
 const NUTRIENTS: Array<[key: string, label: string]> = [
   ["calories", "kcal"],
-  ["protein", "protein g"],
-  ["carbs", "carbs g"],
-  ["fat", "fat g"],
+  ["protein", "białko g"],
+  ["carbs", "węglowodany g"],
+  ["fat", "tłuszcz g"],
 ];
 
 /** Nutrition tiles present on this recipe; empty when it has no data at all. */
@@ -222,3 +222,11 @@ export function colorFor(key: string): string {
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
   return PALETTE[Math.abs(h) % PALETTE.length];
 }
+
+/** Polish plural: 1 porcja, 2–4 porcje, 5+ porcji (12–14 too). */
+export function plural(n: number, one: string, few: string, many: string): string {
+  const d = n % 10;
+  const h = n % 100;
+  return n === 1 ? one : d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many;
+}
+

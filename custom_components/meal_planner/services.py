@@ -35,13 +35,13 @@ from .manager import MealManager
 SERVICE_EXPORT_TO_SHOPPING = "export_to_shopping"
 SERVICE_ADD_TO_PLAN = "add_to_plan"
 
-DEFAULT_LIST_NAME = "This week"
+DEFAULT_LIST_NAME = "Ten tydzień"
 
 _EXPORT_SCHEMA = vol.Schema(
     {
         vol.Optional("start_date"): cv.string,  # YYYY-MM-DD; default today
         vol.Optional("end_date"): cv.string,  # YYYY-MM-DD; default start + 6
-        vol.Optional("list"): cv.string,  # sub-list name; default "This week"
+        vol.Optional("list"): cv.string,  # sub-list name; default "Ten tydzień"
         # Aggregate line keys ("name|unit") to leave out — what you already have.
         vol.Optional("exclude"): vol.All(cv.ensure_list, [cv.string]),
     }
@@ -71,7 +71,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         if not end:
             start_day = dt_util.parse_date(start)
             if start_day is None:
-                raise HomeAssistantError(f"invalid start_date: {start!r}")
+                raise HomeAssistantError(f"nieprawidłowa data początkowa: {start!r}")
             end = (start_day + timedelta(days=6)).isoformat()
         list_name = call.data.get("list") or DEFAULT_LIST_NAME
 
@@ -87,8 +87,8 @@ def async_register_services(hass: HomeAssistant) -> None:
 
         if not hass.services.has_service(SHOPPING_DOMAIN, SHOPPING_SERVICE_ADD_ITEMS):
             raise HomeAssistantError(
-                "The family_shopping integration is not loaded — set it up "
-                "before exporting the meal plan to a shopping list."
+                "Integracja Zakupy (family_shopping) nie jest wczytana — skonfiguruj ją "
+                "przed eksportem planu posiłków na listę zakupów."
             )
 
         items = [

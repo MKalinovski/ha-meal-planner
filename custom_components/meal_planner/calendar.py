@@ -16,7 +16,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import DATA_MANAGER, DOMAIN, SIGNAL_UPDATE
+from .const import DATA_MANAGER, DOMAIN, SIGNAL_UPDATE, SLOT_LABELS
 from .manager import MealManager
 from .models import PlanEntry
 
@@ -33,7 +33,7 @@ async def async_setup_entry(
 class MealPlanCalendar(CalendarEntity):
     # No device, so an explicit name -> entity_id calendar.meal_plan.
     _attr_has_entity_name = False
-    _attr_name = "Meal plan"
+    _attr_name = "Plan posiłków"
     _attr_icon = "mdi:silverware-fork-knife"
     _attr_should_poll = False
 
@@ -52,10 +52,10 @@ class MealPlanCalendar(CalendarEntity):
 
     def _to_event(self, entry: PlanEntry) -> CalendarEvent:
         recipe = self._manager.data.recipes.get(entry.recipe_id)
-        title = recipe.title if recipe else "(deleted recipe)"
+        title = recipe.title if recipe else "(usunięty przepis)"
         day = date_cls.fromisoformat(entry.date)
         return CalendarEvent(
-            summary=f"{entry.slot}: {title}",
+            summary=f"{SLOT_LABELS.get(entry.slot, entry.slot)}: {title}",
             start=day,  # all-day event: date start, exclusive date end
             end=day + timedelta(days=1),
             description=recipe.description if recipe else "",

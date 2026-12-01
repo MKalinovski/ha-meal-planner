@@ -27,9 +27,11 @@ import {
   type ImportResult,
   type MealState,
   type Recipe,
+  plural,
 } from "./state";
 
 type Tab = "recipes" | "planner" | "shopping";
+const TAB_LABEL: Record<Tab, string> = { recipes: "Przepisy", planner: "Plan", shopping: "Zakupy" };
 
 type Sheet =
   | { kind: "detail"; recipeId: string }
@@ -79,19 +81,19 @@ interface Draft {
 }
 
 const SLOT_LABELS: Record<string, string> = {
-  breakfast: "Breakfast",
-  lunch: "Lunch",
-  dinner: "Dinner",
-  snack: "Snack",
+  breakfast: "Śniadanie",
+  lunch: "Obiad",
+  dinner: "Kolacja",
+  snack: "Przekąska",
 };
 
-const EXPORT_LIST = "This week";
+const EXPORT_LIST = "Ten tydzień";
 
 /** How `import_url` read the recipe, said in words rather than jargon. */
 const SOURCE_LABELS: Record<string, string> = {
-  "json-ld": "recipe data",
-  microdata: "recipe markup",
-  ai: "text, using AI",
+  "json-ld": "dane przepisu",
+  microdata: "znaczniki przepisu",
+  ai: "tekst, przez AI",
 };
 
 /**
@@ -348,7 +350,7 @@ export class MealPlannerPanel extends HaBaseElement {
 
   private _meta(r: Recipe): string {
     const minutes = r.prep_minutes + r.cook_minutes;
-    const servings = `${r.servings} serving${r.servings === 1 ? "" : "s"}`;
+    const servings = `${r.servings} ${plural(r.servings, "porcja", "porcje", "porcji")}`;
     return minutes ? `${servings} · ${minutes} min` : servings;
   }
 
@@ -365,11 +367,11 @@ export class MealPlannerPanel extends HaBaseElement {
     return html`
       <div class="app-header">
         <ha-menu-button .hass=${this.hass} .narrow=${this.narrow}></ha-menu-button>
-        <div class="title">Meals</div>
+        <div class="title">Posiłki</div>
         <button
           class="icon-btn header-btn"
-          title="Manage tags"
-          aria-label="Manage tags"
+          title="Zarządzaj tagami"
+          aria-label="Zarządzaj tagami"
           @click=${() => this._openSettings()}
         >
           ${icon(ICON_GEAR, 22, 2)}
@@ -384,7 +386,7 @@ export class MealPlannerPanel extends HaBaseElement {
             aria-selected=${this._tab === t}
             @click=${() => this._selectTab(t)}
           >
-            ${t[0].toUpperCase() + t.slice(1)}
+            ${TAB_LABEL[t]}
           </button>`,
         )}
       </div>
@@ -418,8 +420,8 @@ export class MealPlannerPanel extends HaBaseElement {
   private _renderFab(): TemplateResult {
     return html`<button
       class="fab"
-      title="Add a recipe"
-      aria-label="Add a recipe"
+      title="Dodaj przepis"
+      aria-label="Dodaj przepis"
       @click=${() => {
         this._draft = blankDraft();
         this._resetImport();
@@ -438,8 +440,8 @@ export class MealPlannerPanel extends HaBaseElement {
       <div class="search">
         ${SEARCH_ICON}
         <input
-          placeholder="Search recipes…"
-          aria-label="Search recipes"
+          placeholder="Szukaj przepisów…"
+          aria-label="Szukaj przepisów"
           .value=${this._query}
           @input=${(e: Event) => (this._query = (e.target as HTMLInputElement).value)}
         />
@@ -450,8 +452,8 @@ export class MealPlannerPanel extends HaBaseElement {
       ${recipes.length === 0
         ? html`<div class="empty">
             ${this._state.recipes.length === 0
-              ? html`No recipes yet. Tap <b>+</b> to add your first one.`
-              : html`No recipes match your filters.`}
+              ? html`Nie ma jeszcze przepisów. Kliknij <b>+</b>, aby dodać pierwszy.`
+              : html`Żaden przepis nie pasuje do filtrów.`}
           </div>`
         : html`<div class="recipe-grid">
             ${recipes.map(
@@ -483,7 +485,7 @@ export class MealPlannerPanel extends HaBaseElement {
   ): TemplateResult | typeof nothing {
     if (!tags.length) return nothing;
     return html`<div class="chips">
-      ${[{ key: "", label: "All" }, ...tags.map((t) => ({ key: t, label: t }))].map(
+      ${[{ key: "", label: "Wszystkie" }, ...tags.map((t) => ({ key: t, label: t }))].map(
         (c) => html`<button
           class=${classMap({ chip: true, active: selected === c.key })}
           @click=${() => onSelect(selected === c.key ? "" : c.key)}
@@ -504,9 +506,9 @@ export class MealPlannerPanel extends HaBaseElement {
 
   private _renderPlanner(): TemplateResult {
     return html`
-      <div class="section-title">This week</div>
+      <div class="section-title">Ten tydzień</div>
       <div class="section-sub">
-        Tap a slot to plan a meal. Head to Shopping when you're ready to export.
+        Kliknij pole, aby zaplanować posiłek. Gdy plan jest gotowy, przejdź do zakładki Zakupy.
       </div>
       <div class="planner">
         ${this._week.map(
@@ -543,17 +545,17 @@ export class MealPlannerPanel extends HaBaseElement {
                 class="slot-thumb"
                 style=${styleMap({ background: colorFor(entry.recipe_id) })}
               ></span>
-              <span class="slot-title">${recipe ? recipe.title : "(deleted recipe)"}</span>
+              <span class="slot-title">${recipe ? recipe.title : "(usunięty przepis)"}</span>
               <span class="slot-servings">${entry.servings}×</span>
               <button
                 class="icon-btn"
-                title="Remove from plan"
-                aria-label="Remove from plan"
+                title="Usuń z planu"
+                aria-label="Usuń z planu"
                 @click=${(e: Event) => {
                   e.stopPropagation();
                   void this._call("remove_plan", { entry_id: entry.id });
                   this._showToast(
-                    `Removed ${recipe ? recipe.title : "meal"} from ${(SLOT_LABELS[slot] ?? slot).toLowerCase()}`,
+                    `Usunięto ${recipe ? `„${recipe.title}”` : "posiłek"} (${(SLOT_LABELS[slot] ?? slot).toLowerCase()})`,
                   );
                 }}
               >
@@ -568,7 +570,7 @@ export class MealPlannerPanel extends HaBaseElement {
                 this._sheet = { kind: "pick", date, slot };
               }}
             >
-              + Add meal
+              + Dodaj posiłek
             </button>`}
       </div>
     `;
@@ -591,9 +593,9 @@ export class MealPlannerPanel extends HaBaseElement {
 
   private _renderShopping(): TemplateResult {
     if (!this._items.length) {
-      return html`<div class="section-title">Shopping review</div>
+      return html`<div class="section-title">Zakupy z planu</div>
         <div class="empty">
-          Nothing planned this week yet.<br />Add meals in the Planner tab to build your list.
+          Na ten tydzień nic jeszcze nie zaplanowano.<br />Dodaj posiłki w zakładce Plan, a powstanie lista.
         </div>`;
     }
 
@@ -604,10 +606,10 @@ export class MealPlannerPanel extends HaBaseElement {
     ).length;
 
     return html`
-      <div class="section-title">Shopping review</div>
+      <div class="section-title">Zakupy z planu</div>
       <div class="section-sub">
-        ${this._items.length} ingredient${this._items.length === 1 ? "" : "s"} from ${mealCount}
-        planned meal${mealCount === 1 ? "" : "s"}. Check off what you already have.
+        Składniki: ${this._items.length}, zaplanowane posiłki: ${mealCount}.
+        Odhacz to, co już masz.
       </div>
 
       ${categories.map((category) => {
@@ -615,7 +617,7 @@ export class MealPlannerPanel extends HaBaseElement {
         return html`
           <div class="group-head">
             <span class="dot" style=${styleMap({ background: colorFor(category) })}></span>
-            <span class="group-name">${category || "Uncategorized"}</span>
+            <span class="group-name">${category || "Bez kategorii"}</span>
             <span class="group-count">${items.length}</span>
           </div>
           ${items.map((item) => this._renderShoppingRow(item, checked.has(item.key)))}
@@ -640,7 +642,7 @@ export class MealPlannerPanel extends HaBaseElement {
         </span>
         <div class="item-main">
           <div class=${classMap({ "item-name": true, struck: isChecked })}>${item.name}</div>
-          <div class="item-for">for: ${item.sources.join(", ")}</div>
+          <div class="item-for">do: ${item.sources.join(", ")}</div>
         </div>
         <div class="item-qty">${aggregateQuantity(item)}</div>
       </div>
@@ -660,16 +662,16 @@ export class MealPlannerPanel extends HaBaseElement {
       <div class="export-bar">
         <div class="export-text">
           <div class="export-count">
-            Export ${remaining} item${remaining === 1 ? "" : "s"}
+            Eksportuj pozycje: ${remaining}
           </div>
-          <div class="sub">to family_shopping · “${EXPORT_LIST}”</div>
+          <div class="sub">do Zakupów · „${EXPORT_LIST}”</div>
         </div>
         <button
           class="btn primary"
           ?disabled=${!remaining || this._exporting}
           @click=${this._export}
         >
-          ${this._exporting ? "Exporting…" : "Export"}
+          ${this._exporting ? "Eksportowanie…" : "Eksportuj"}
         </button>
       </div>
     `;
@@ -693,11 +695,11 @@ export class MealPlannerPanel extends HaBaseElement {
         return_response: true,
       });
       const n = res?.response?.item_count ?? 0;
-      this._showToast(`Exported ${n} item${n === 1 ? "" : "s"} to “${EXPORT_LIST}”`);
+      this._showToast(`Wyeksportowano pozycje: ${n} → „${EXPORT_LIST}”`);
       // Everything we just sent is now "handled" — show it ticked off.
       this._checked = this._items.map((i) => i.key);
     } catch (err) {
-      this._showToast(`Export failed: ${errorMessage(err)}`);
+      this._showToast(`Eksport nie powiódł się: ${errorMessage(err)}`);
     } finally {
       this._exporting = false;
     }
@@ -745,7 +747,7 @@ export class MealPlannerPanel extends HaBaseElement {
     } catch (err) {
       // The backend is the authority on "in use" and "already exists"; it sends
       // the reason back as the WS error message.
-      this._showToast(errorMessage(err) || "That didn't work");
+      this._showToast(errorMessage(err) || "Nie udało się");
       return false;
     }
   }
@@ -753,16 +755,16 @@ export class MealPlannerPanel extends HaBaseElement {
   private _renderSettingsSheet(): TemplateResult {
     const tags = this._state.tags;
     return html`
-      <div class="sheet" role="dialog" aria-label="Manage tags">
+      <div class="sheet" role="dialog" aria-label="Zarządzaj tagami">
         ${this._grabber()}
         <div class="sheet-head">
           <div class="sheet-head-text">
-            <div class="sheet-title">Tags</div>
+            <div class="sheet-title">Tagi</div>
             <div class="sub">
-              Rename a tag and every recipe follows. A tag in use can't be deleted.
+              Nowa nazwa tagu trafia do wszystkich przepisów. Tagu w użyciu nie można usunąć.
             </div>
           </div>
-          <button class="icon-btn" aria-label="Close" @click=${this._closeSheet}>
+          <button class="icon-btn" aria-label="Zamknij" @click=${this._closeSheet}>
             ${icon(ICON_CLOSE, 20, 2.4)}
           </button>
         </div>
@@ -770,19 +772,19 @@ export class MealPlannerPanel extends HaBaseElement {
         <div class="new-tag">
           <input
             class="input"
-            placeholder="New tag…"
-            aria-label="New tag name"
+            placeholder="Nowy tag…"
+            aria-label="Nazwa nowego tagu"
             .value=${this._newTag}
             @input=${(e: Event) => (this._newTag = (e.target as HTMLInputElement).value)}
             @keydown=${(e: KeyboardEvent) => e.key === "Enter" && this._addTag()}
           />
           <button class="btn primary" ?disabled=${!this._newTag.trim()} @click=${this._addTag}>
-            Add
+            Dodaj
           </button>
         </div>
 
         ${tags.length === 0
-          ? html`<div class="empty">No tags yet.</div>`
+          ? html`<div class="empty">Nie ma jeszcze tagów.</div>`
           : html`<div class="tag-list">${tags.map((t) => this._renderTagRow(t))}</div>`}
       </div>
     `;
@@ -796,7 +798,7 @@ export class MealPlannerPanel extends HaBaseElement {
         <div class="tag-row editing">
           <input
             class="input"
-            aria-label="Tag name"
+            aria-label="Nazwa tagu"
             .value=${this._editingTag.draft}
             @input=${(e: Event) =>
               (this._editingTag = {
@@ -810,21 +812,21 @@ export class MealPlannerPanel extends HaBaseElement {
               (c) => html`<button
                 class=${classMap({ swatch: true, on: color.toLowerCase() === c.toLowerCase() })}
                 style=${styleMap({ background: c })}
-                aria-label=${`Use color ${c}`}
+                aria-label=${`Kolor ${c}`}
                 @click=${() => this._setTagColor(tag.name, c)}
               ></button>`,
             )}
             <button
               class=${classMap({ swatch: true, auto: true, on: !tag.color })}
-              title="Automatic color"
-              aria-label="Automatic color"
+              title="Kolor automatyczny"
+              aria-label="Kolor automatyczny"
               @click=${() => this._setTagColor(tag.name, "")}
             >
               A
             </button>
           </div>
           <div class="tag-row-actions">
-            <button class="link-btn" @click=${() => this._commitRename(tag.name)}>Done</button>
+            <button class="link-btn" @click=${() => this._commitRename(tag.name)}>Gotowe</button>
           </div>
         </div>
       `;
@@ -836,20 +838,20 @@ export class MealPlannerPanel extends HaBaseElement {
           ${tag.name}
         </span>
         <span class="sub tag-usage">
-          ${tag.usage ? `${tag.usage} recipe${tag.usage === 1 ? "" : "s"}` : "unused"}
+          ${tag.usage ? `${tag.usage} ${plural(tag.usage, "przepis", "przepisy", "przepisów")}` : "nieużywany"}
         </span>
         <button
           class="icon-btn"
-          title="Rename or recolor"
-          aria-label=${`Edit ${tag.name}`}
+          title="Zmień nazwę lub kolor"
+          aria-label=${`Edytuj ${tag.name}`}
           @click=${() => (this._editingTag = { name: tag.name, draft: tag.name })}
         >
           ${icon(ICON_PENCIL, 17, 2)}
         </button>
         <button
           class="icon-btn"
-          title=${tag.usage ? "In use — remove it from those recipes first" : "Delete tag"}
-          aria-label=${`Delete ${tag.name}`}
+          title=${tag.usage ? "W użyciu — najpierw usuń go z przepisów" : "Usuń tag"}
+          aria-label=${`Usuń ${tag.name}`}
           ?disabled=${!!tag.usage}
           @click=${() => this._deleteTag(tag.name)}
         >
@@ -902,13 +904,13 @@ export class MealPlannerPanel extends HaBaseElement {
       <div class="sheet tall" role="dialog" aria-label=${r.title}>
         <div class="gallery">
           ${this._photo(photos[index], r.id, r.title)}
-          <button class="round-btn close" aria-label="Close" @click=${this._closeSheet}>
+          <button class="round-btn close" aria-label="Zamknij" @click=${this._closeSheet}>
             ${icon(ICON_CLOSE, 18, 2.6)}
           </button>
           ${index > 0
             ? html`<button
                 class="round-btn nav prev"
-                aria-label="Previous photo"
+                aria-label="Poprzednie zdjęcie"
                 @click=${() => (this._galleryIndex = index - 1)}
               >
                 ${icon(ICON_PREV, 18, 2.6)}
@@ -917,7 +919,7 @@ export class MealPlannerPanel extends HaBaseElement {
           ${index < photos.length - 1
             ? html`<button
                 class="round-btn nav next"
-                aria-label="Next photo"
+                aria-label="Następne zdjęcie"
                 @click=${() => (this._galleryIndex = index + 1)}
               >
                 ${icon(ICON_NEXT, 18, 2.6)}
@@ -937,8 +939,8 @@ export class MealPlannerPanel extends HaBaseElement {
 
         <div class="sheet-body">
           <div class="field-head">
-            <div class="field-label">Gallery</div>
-            <span class="sub">${photos.length} photo${photos.length === 1 ? "" : "s"}</span>
+            <div class="field-label">Zdjęcia</div>
+            <span class="sub">${photos.length} ${plural(photos.length, "zdjęcie", "zdjęcia", "zdjęć")}</span>
           </div>
           <div class="thumbs">
             ${photos.map(
@@ -946,14 +948,14 @@ export class MealPlannerPanel extends HaBaseElement {
                 <div class="thumb-wrap">
                   <button
                     class=${classMap({ thumb: true, on: i === index })}
-                    aria-label=${`Show photo ${i + 1}`}
+                    aria-label=${`Pokaż zdjęcie ${i + 1}`}
                     @click=${() => (this._galleryIndex = i)}
                   >
                     ${this._photo(path, r.id, "")}
                   </button>
                   <button
                     class="thumb-remove"
-                    aria-label=${`Remove photo ${i + 1}`}
+                    aria-label=${`Usuń zdjęcie ${i + 1}`}
                     ?disabled=${this._busy}
                     @click=${() => this._removePhoto(r, path)}
                   >
@@ -964,7 +966,7 @@ export class MealPlannerPanel extends HaBaseElement {
             )}
             <button class="thumb-add" ?disabled=${this._busy} @click=${() => this._addPhotos(r)}>
               ${icon(ICON_PLUS, 20, 2.4)}
-              <span>Add</span>
+              <span>Dodaj</span>
             </button>
           </div>
 
@@ -972,8 +974,8 @@ export class MealPlannerPanel extends HaBaseElement {
             <div class="detail-title">${r.title}</div>
             <button
               class="icon-btn"
-              title="Delete recipe"
-              aria-label="Delete recipe"
+              title="Usuń przepis"
+              aria-label="Usuń przepis"
               @click=${() => this._deleteRecipe(r)}
             >
               ${icon(ICON_TRASH, 20, 2)}
@@ -982,22 +984,22 @@ export class MealPlannerPanel extends HaBaseElement {
           <div class="tags">${r.tags.map((t) => this._tagPill(t))}</div>
           ${r.description ? html`<p class="sub">${r.description}</p>` : nothing}
           <div class="sub time-line">
-            ${r.prep_minutes} min prep · ${r.cook_minutes} min cook
+            przygotowanie ${r.prep_minutes} min · gotowanie ${r.cook_minutes} min
           </div>
 
-          <div class="field-label">Servings</div>
+          <div class="field-label">Porcje</div>
           <div class="stepper">
             <button
               class="step-btn"
-              aria-label="Fewer servings"
+              aria-label="Mniej porcji"
               @click=${() => (this._detailServings = Math.max(1, servings - 1))}
             >
               ${icon(ICON_MINUS, 18, 2.4)}
             </button>
-            <div class="step-value">${servings} serving${servings === 1 ? "" : "s"}</div>
+            <div class="step-value">${servings} ${plural(servings, "porcja", "porcje", "porcji")}</div>
             <button
               class="step-btn"
-              aria-label="More servings"
+              aria-label="Więcej porcji"
               @click=${() => (this._detailServings = servings + 1)}
             >
               ${icon(ICON_PLUS, 18, 2.4)}
@@ -1006,13 +1008,13 @@ export class MealPlannerPanel extends HaBaseElement {
 
           ${r.ingredients.length
             ? html`
-                <div class="field-label">Ingredients</div>
+                <div class="field-label">Składniki</div>
                 ${r.ingredients.map(
                   (ing) => html`
                     <div class="ing-row">
                       <span class="dot" style=${styleMap({ background: colorFor(ing.category) })}></span>
                       <span class="ing-name">
-                        ${ing.name}${ing.optional ? html`<span class="sub"> · optional</span>` : nothing}
+                        ${ing.name}${ing.optional ? html`<span class="sub"> · opcjonalnie</span>` : nothing}
                       </span>
                       <span class="ing-qty">${scaledQuantity(ing, scale)}</span>
                     </div>
@@ -1023,7 +1025,7 @@ export class MealPlannerPanel extends HaBaseElement {
 
           ${r.steps.length
             ? html`
-                <div class="field-label">Steps</div>
+                <div class="field-label">Kroki</div>
                 ${r.steps.map(
                   (text, i) => html`
                     <div class="step-row">
@@ -1038,7 +1040,7 @@ export class MealPlannerPanel extends HaBaseElement {
           ${tiles.length
             ? html`
                 <div class="field-label">
-                  Nutrition <span class="label-note">— per serving</span>
+                  Wartości odżywcze <span class="label-note">— na porcję</span>
                 </div>
                 <div class="nutrition">
                   ${tiles.map(
@@ -1056,15 +1058,15 @@ export class MealPlannerPanel extends HaBaseElement {
               class="btn secondary"
               @click=${() => (this._sheet = { kind: "place", recipeId: r.id })}
             >
-              Add to plan
+              Dodaj do planu
             </button>
             <button
               class="btn primary"
               ?disabled=${!r.steps.length}
-              title=${r.steps.length ? "" : "This recipe has no steps"}
+              title=${r.steps.length ? "" : "Ten przepis nie ma kroków"}
               @click=${() => this._startCooking(r)}
             >
-              Start cooking
+              Zacznij gotować
             </button>
           </div>
         </div>
@@ -1082,9 +1084,9 @@ export class MealPlannerPanel extends HaBaseElement {
       for (const file of files) paths.push(await uploadPhoto(this.hass, file));
       await this._call("update_recipe", { recipe_id: r.id, photos: [...r.photos, ...paths] });
       this._galleryIndex = r.photos.length + paths.length - 1;
-      this._showToast(`Added ${paths.length} photo${paths.length === 1 ? "" : "s"}`);
+      this._showToast(`Dodano zdjęcia: ${paths.length}`);
     } catch (err) {
-      this._showToast(`Upload failed: ${errorMessage(err)}`);
+      this._showToast(`Wysyłanie nie powiodło się: ${errorMessage(err)}`);
     } finally {
       this._busy = false;
     }
@@ -1106,12 +1108,12 @@ export class MealPlannerPanel extends HaBaseElement {
   private async _deleteRecipe(r: Recipe): Promise<void> {
     const planned = this._state.plan.filter((e) => e.recipe_id === r.id).length;
     const warning = planned
-      ? `“${r.title}” is planned for ${planned} meal${planned === 1 ? "" : "s"} this week. Delete it anyway?`
-      : `Delete “${r.title}”?`;
+      ? `„${r.title}” jest w planie na ten tydzień (posiłki: ${planned}). Usunąć mimo to?`
+      : `Usunąć „${r.title}”?`;
     if (!confirm(warning)) return;
     await this._call("delete_recipe", { recipe_id: r.id });
     this._closeSheet();
-    this._showToast(`Deleted “${r.title}”`);
+    this._showToast(`Usunięto „${r.title}”`);
   }
 
   // ---- recipe picker (choose a recipe for a slot) ------------------------
@@ -1122,23 +1124,23 @@ export class MealPlannerPanel extends HaBaseElement {
     const label = `${relativeDayLabel(date, dayIndex)} · ${SLOT_LABELS[slot] ?? slot}`;
 
     return html`
-      <div class="sheet" role="dialog" aria-label=${`Add to ${label}`}>
+      <div class="sheet" role="dialog" aria-label=${`Dodaj: ${label}`}>
         ${this._grabber()}
-        <div class="sheet-title">Add to ${label}</div>
-        <div class="sub">Choose a recipe for this slot.</div>
+        <div class="sheet-title">Dodaj: ${label}</div>
+        <div class="sub">Wybierz przepis do tego posiłku.</div>
 
         <div class="search inset">
           ${SEARCH_ICON}
           <input
-            placeholder="Search recipes…"
-            aria-label="Search recipes"
+            placeholder="Szukaj przepisów…"
+            aria-label="Szukaj przepisów"
             .value=${this._pickerQuery}
             @input=${(e: Event) => (this._pickerQuery = (e.target as HTMLInputElement).value)}
           />
           ${this._pickerQuery
             ? html`<button
                 class="icon-btn"
-                aria-label="Clear search"
+                aria-label="Wyczyść wyszukiwanie"
                 @click=${() => (this._pickerQuery = "")}
               >
                 ${icon(ICON_CLOSE, 14, 2.4)}
@@ -1149,7 +1151,7 @@ export class MealPlannerPanel extends HaBaseElement {
         ${this._renderChips(filterableTags(this._state), this._pickerTag, (t) => (this._pickerTag = t))}
 
         ${recipes.length === 0
-          ? html`<div class="empty">No recipes match.</div>`
+          ? html`<div class="empty">Nic nie pasuje.</div>`
           : recipes.map(
               (r) => html`
                 <div
@@ -1181,10 +1183,10 @@ export class MealPlannerPanel extends HaBaseElement {
     const servings = this._detailServings ?? r.servings;
 
     return html`
-      <div class="sheet" role="dialog" aria-label="Add to plan">
+      <div class="sheet" role="dialog" aria-label="Dodaj do planu">
         ${this._grabber()}
-        <div class="sheet-title">Add “${r.title}” to plan</div>
-        <div class="sub">Pick a day and a slot. It'll be planned for ${servings} servings.</div>
+        <div class="sheet-title">Dodaj „${r.title}” do planu</div>
+        <div class="sub">Wybierz dzień i posiłek. Liczba porcji: ${servings}.</div>
 
         <div class="place-grid">
           ${this._week.map(
@@ -1199,7 +1201,7 @@ export class MealPlannerPanel extends HaBaseElement {
                     const taken = planFor(this._state, date, slot);
                     return html`<button
                       class=${classMap({ "place-slot": true, taken: !!taken })}
-                      title=${taken ? "Replaces what's planned here" : ""}
+                      title=${taken ? "Zastąpi to, co jest tu zaplanowane" : ""}
                       @click=${() => this._planRecipe(date, slot, r, servings)}
                     >
                       ${SLOT_LABELS[slot] ?? slot}
@@ -1222,7 +1224,7 @@ export class MealPlannerPanel extends HaBaseElement {
   ): Promise<void> {
     await this._call("set_plan", { date, slot, recipe_id: recipe.id, servings });
     this._sheet = null;
-    this._showToast(`Added “${recipe.title}” to the plan`);
+    this._showToast(`Dodano „${recipe.title}” do planu`);
   }
 
   // ---- add recipe -------------------------------------------------------
@@ -1237,23 +1239,23 @@ export class MealPlannerPanel extends HaBaseElement {
             class="input"
             type="url"
             inputmode="url"
-            placeholder="Paste a recipe URL…"
-            aria-label="Recipe URL to import"
+            placeholder="Wklej adres przepisu…"
+            aria-label="Adres przepisu do importu"
             .value=${this._importUrl}
             ?disabled=${this._importing}
             @input=${(e: Event) => (this._importUrl = (e.target as HTMLInputElement).value)}
             @keydown=${(e: KeyboardEvent) => e.key === "Enter" && canImport && void this._runImport()}
           />
           <button class="btn" ?disabled=${!canImport} @click=${this._runImport}>
-            ${this._importing ? "Importing…" : "Import"}
+            ${this._importing ? "Importowanie…" : "Importuj"}
           </button>
         </div>
 
         ${this._importSource
           ? html`<div class="sub">
-              Read from the page's ${SOURCE_LABELS[this._importSource] ?? this._importSource}${this._importUsedAi && this._importSource !== "ai"
-                ? ", tidied up by AI"
-                : ""}. Check it over before saving.
+              Odczytano ze strony: ${SOURCE_LABELS[this._importSource] ?? this._importSource}${this._importUsedAi && this._importSource !== "ai"
+                ? ", poprawione przez AI"
+                : ""}. Sprawdź przed zapisaniem.
             </div>`
           : nothing}
         ${this._importWarnings.length
@@ -1277,24 +1279,24 @@ export class MealPlannerPanel extends HaBaseElement {
     const chipTags = [...vocab, ...d.tags.filter((t) => !lower.has(t.toLowerCase()))];
 
     return html`
-      <div class="sheet tall" role="dialog" aria-label="Add a recipe">
+      <div class="sheet tall" role="dialog" aria-label="Dodaj przepis">
         ${this._grabber()}
         <div class="sheet-body">
-          <div class="sheet-title">Add a recipe</div>
+          <div class="sheet-title">Dodaj przepis</div>
 
           ${this._renderImportBar()}
 
           <input
             class="input"
-            placeholder="Title…"
-            aria-label="Recipe title"
+            placeholder="Tytuł…"
+            aria-label="Tytuł przepisu"
             .value=${d.title}
             @input=${(e: Event) => this._patchDraft({ title: (e.target as HTMLInputElement).value })}
           />
 
           <div class="field-head">
-            <div class="field-label">Photos</div>
-            <span class="sub">${photoCount} photo${photoCount === 1 ? "" : "s"}</span>
+            <div class="field-label">Zdjęcia</div>
+            <span class="sub">${photoCount} ${plural(photoCount, "zdjęcie", "zdjęcia", "zdjęć")}</span>
           </div>
           <div class="thumbs">
             ${d.importedPhotos.map(
@@ -1303,7 +1305,7 @@ export class MealPlannerPanel extends HaBaseElement {
                   <div class="thumb">${this._photo(path, path, "")}</div>
                   <button
                     class="thumb-remove"
-                    aria-label=${`Remove imported photo ${i + 1}`}
+                    aria-label=${`Usuń zaimportowane zdjęcie ${i + 1}`}
                     @click=${() => this._removeImportedPhoto(i)}
                   >
                     ${icon(ICON_CLOSE, 11, 3)}
@@ -1317,7 +1319,7 @@ export class MealPlannerPanel extends HaBaseElement {
                   <div class="thumb"><img class="photo" src=${p.url} alt="" /></div>
                   <button
                     class="thumb-remove"
-                    aria-label=${`Remove photo ${i + 1}`}
+                    aria-label=${`Usuń zdjęcie ${i + 1}`}
                     @click=${() => this._removeDraftPhoto(i)}
                   >
                     ${icon(ICON_CLOSE, 11, 3)}
@@ -1327,14 +1329,14 @@ export class MealPlannerPanel extends HaBaseElement {
             )}
             <button class="thumb-add" @click=${this._addDraftPhotos}>
               ${icon(ICON_PLUS, 20, 2.4)}
-              <span>Add</span>
+              <span>Dodaj</span>
             </button>
           </div>
 
-          <div class="field-label">Tags</div>
+          <div class="field-label">Tagi</div>
           <div class="chips wrap">
             ${chipTags.length === 0
-              ? html`<span class="sub">No tags yet — add some in settings.</span>`
+              ? html`<span class="sub">Nie ma jeszcze tagów — dodaj je w ustawieniach.</span>`
               : chipTags.map(
                   (name) => html`<button
                     class=${classMap({ chip: true, active: d.tags.includes(name) })}
@@ -1350,11 +1352,11 @@ export class MealPlannerPanel extends HaBaseElement {
                 )}
           </div>
 
-          <div class="field-label">Servings</div>
+          <div class="field-label">Porcje</div>
           <div class="stepper">
             <button
               class="step-btn"
-              aria-label="Fewer servings"
+              aria-label="Mniej porcji"
               @click=${() => this._patchDraft({ servings: Math.max(1, d.servings - 1) })}
             >
               ${icon(ICON_MINUS, 18, 2.4)}
@@ -1362,48 +1364,48 @@ export class MealPlannerPanel extends HaBaseElement {
             <div class="step-value">${d.servings}</div>
             <button
               class="step-btn"
-              aria-label="More servings"
+              aria-label="Więcej porcji"
               @click=${() => this._patchDraft({ servings: d.servings + 1 })}
             >
               ${icon(ICON_PLUS, 18, 2.4)}
             </button>
           </div>
 
-          <div class="field-label">Ingredients</div>
+          <div class="field-label">Składniki</div>
           ${d.ingredients.map(
             (row, i) => html`
               <div class="ing-inputs">
                 <input
                   class="input"
-                  placeholder="Ingredient…"
-                  aria-label="Ingredient name"
+                  placeholder="Składnik…"
+                  aria-label="Nazwa składnika"
                   .value=${row.name}
                   @input=${(e: Event) => this._patchIngredient(i, { name: (e.target as HTMLInputElement).value })}
                 />
                 <input
                   class="input small"
-                  placeholder="Qty"
-                  aria-label="Quantity"
+                  placeholder="Ilość"
+                  aria-label="Ilość"
                   .value=${row.quantity}
                   @input=${(e: Event) => this._patchIngredient(i, { quantity: (e.target as HTMLInputElement).value })}
                 />
                 <input
                   class="input small"
-                  placeholder="Unit"
-                  aria-label="Unit"
+                  placeholder="Jedn."
+                  aria-label="Jednostka"
                   .value=${row.unit}
                   @input=${(e: Event) => this._patchIngredient(i, { unit: (e.target as HTMLInputElement).value })}
                 />
                 <input
                   class="input small"
-                  placeholder="Category"
-                  aria-label="Category"
+                  placeholder="Kategoria"
+                  aria-label="Kategoria"
                   .value=${row.category}
                   @input=${(e: Event) => this._patchIngredient(i, { category: (e.target as HTMLInputElement).value })}
                 />
                 <button
                   class="icon-btn"
-                  aria-label="Remove ingredient"
+                  aria-label="Usuń składnik"
                   @click=${() => this._removeIngredient(i)}
                 >
                   ${icon(ICON_CLOSE, 16, 2.4)}
@@ -1415,21 +1417,21 @@ export class MealPlannerPanel extends HaBaseElement {
             class="link-btn"
             @click=${() => this._patchDraft({ ingredients: [...d.ingredients, blankIngredient()] })}
           >
-            + Add ingredient
+            + Dodaj składnik
           </button>
 
-          <div class="field-label">Steps</div>
+          <div class="field-label">Kroki</div>
           <textarea
             class="input"
-            placeholder="One step per line…"
-            aria-label="Steps"
+            placeholder="Jeden krok w każdej linii…"
+            aria-label="Kroki"
             .value=${d.stepsText}
             @input=${(e: Event) =>
               this._patchDraft({ stepsText: (e.target as HTMLTextAreaElement).value })}
           ></textarea>
 
           <button class="btn primary block" ?disabled=${!canSave} @click=${this._saveRecipe}>
-            ${this._busy ? "Saving…" : "Add recipe"}
+            ${this._busy ? "Zapisywanie…" : "Dodaj przepis"}
           </button>
         </div>
       </div>
@@ -1532,9 +1534,9 @@ export class MealPlannerPanel extends HaBaseElement {
       this._importUsedAi = used_ai;
       this._importWarnings = warnings;
       await this._signImported(draft.photos);
-      this._showToast(`Imported “${draft.title}”`);
+      this._showToast(`Zaimportowano „${draft.title}”`);
     } catch (err) {
-      this._showToast(`Import failed: ${errorMessage(err)}`);
+      this._showToast(`Import nie powiódł się: ${errorMessage(err)}`);
     } finally {
       this._importing = false;
     }
@@ -1590,9 +1592,9 @@ export class MealPlannerPanel extends HaBaseElement {
       this._draft = blankDraft();
       this._resetImport();
       this._sheet = null;
-      this._showToast(`Added “${title}” to your recipe box`);
+      this._showToast(`Dodano „${title}” do przepisów`);
     } catch (err) {
-      this._showToast(`Could not save: ${errorMessage(err)}`);
+      this._showToast(`Nie udało się zapisać: ${errorMessage(err)}`);
     } finally {
       this._busy = false;
     }
@@ -1634,13 +1636,13 @@ export class MealPlannerPanel extends HaBaseElement {
     const isLast = index === r.steps.length - 1;
 
     return html`
-      <div class="cook" role="dialog" aria-label=${`Cooking ${r.title}`}>
+      <div class="cook" role="dialog" aria-label=${`Gotowanie: ${r.title}`}>
         <div class="cook-head">
-          <button class="icon-btn" aria-label="Exit cook mode" @click=${this._closeSheet}>
+          <button class="icon-btn" aria-label="Zakończ gotowanie" @click=${this._closeSheet}>
             ${icon(ICON_CLOSE, 20, 2.4)}
           </button>
           <div class="cook-title">${r.title}</div>
-          ${this._screenAwake ? html`<span class="awake">Screen on</span>` : nothing}
+          ${this._screenAwake ? html`<span class="awake">Ekran nie zgaśnie</span>` : nothing}
         </div>
 
         <div class="cook-progress">
@@ -1650,7 +1652,7 @@ export class MealPlannerPanel extends HaBaseElement {
         </div>
 
         <div class="cook-body">
-          <div class="cook-step-label">Step ${index + 1} of ${r.steps.length}</div>
+          <div class="cook-step-label">Krok ${index + 1} z ${r.steps.length}</div>
           <div class="cook-step-text">${r.steps[index]}</div>
         </div>
 
@@ -1660,7 +1662,7 @@ export class MealPlannerPanel extends HaBaseElement {
             ?disabled=${index === 0}
             @click=${() => (this._cookStep = Math.max(0, index - 1))}
           >
-            Back
+            Wstecz
           </button>
           <button
             class="btn primary"
@@ -1670,10 +1672,10 @@ export class MealPlannerPanel extends HaBaseElement {
                 return;
               }
               this._closeSheet();
-              this._showToast("Enjoy your meal!");
+              this._showToast("Smacznego!");
             }}
           >
-            ${isLast ? "Done" : "Next step"}
+            ${isLast ? "Gotowe" : "Dalej"}
           </button>
         </div>
       </div>

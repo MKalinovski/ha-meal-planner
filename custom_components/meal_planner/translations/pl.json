@@ -1,0 +1,60 @@
+{
+  "title": "Posiłki",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Konfiguracja: Posiłki",
+        "description": "Dodaje książkę przepisów i tygodniowy plan posiłków z panelem „Posiłki” w menu bocznym. Nie trzeba niczego konfigurować."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Posiłki są już skonfigurowane."
+    }
+  },
+  "services": {
+    "export_to_shopping": {
+      "name": "Eksportuj plan na listę zakupów",
+      "description": "Zbiera składniki wszystkich posiłków zaplanowanych w zakresie dat (przeliczone na porcje, połączone po nazwie i jednostce) i dodaje je do listy w Zakupach. Zwraca id listy, id utworzonych pozycji i ich liczbę.",
+      "fields": {
+        "start_date": {
+          "name": "Data początkowa",
+          "description": "Pierwszy dzień zakresu (RRRR-MM-DD). Domyślnie dziś."
+        },
+        "end_date": {
+          "name": "Data końcowa",
+          "description": "Ostatni dzień zakresu (RRRR-MM-DD). Domyślnie początek + 6 dni."
+        },
+        "list": {
+          "name": "Lista",
+          "description": "Nazwa listy zakupów. Domyślnie „Ten tydzień”."
+        },
+        "exclude": {
+          "name": "Pomiń",
+          "description": "Klucze pozycji („nazwa|jednostka”, małymi literami) do pominięcia — to, co już masz. Panel Posiłki wysyła to, co odhaczono na liście z planu."
+        }
+      }
+    },
+    "add_to_plan": {
+      "name": "Dodaj do planu",
+      "description": "Planuje przepis (wskazany tytułem, wielkość liter bez znaczenia) na dzień i posiłek. Zastępuje to, co było zaplanowane. Zwraca id wpisu.",
+      "fields": {
+        "date": {
+          "name": "Data",
+          "description": "Dzień planu (RRRR-MM-DD)."
+        },
+        "slot": {
+          "name": "Posiłek",
+          "description": "Który posiłek dnia."
+        },
+        "recipe": {
+          "name": "Przepis",
+          "description": "Tytuł przepisu (wielkość liter bez znaczenia)."
+        },
+        "servings": {
+          "name": "Porcje",
+          "description": "Planowana liczba porcji. Domyślnie tyle, ile w przepisie."
+        }
+      }
+    }
+  }
+}

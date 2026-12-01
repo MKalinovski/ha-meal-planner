@@ -23,6 +23,8 @@ from .const import (
     DEFAULT_TAGS,
     DOMAIN,
     EVENT_UPDATED,
+    LEGACY_CATEGORIES_PL,
+    LEGACY_TAGS_PL,
     SAVE_DELAY,
     SIGNAL_UPDATE,
     SLOTS,
@@ -158,6 +160,27 @@ class MealManager:
         if raw:
             self.data = MealData.from_dict(raw)
         self._seed_tags()
+        self._localize_presets()
+
+    @callback
+    def _localize_presets(self) -> None:
+        """Rename the English presets of older versions to Polish, once.
+
+        Only exact preset names change (tags in the vocabulary and on recipes,
+        ingredient categories); anything the user typed is left as it is.
+        """
+        if self.data.localized:
+            return
+        for tag in self.data.tags:
+            tag.name = LEGACY_TAGS_PL.get(tag.name, tag.name)
+        for recipe in self.data.recipes.values():
+            recipe.tags = [LEGACY_TAGS_PL.get(t, t) for t in recipe.tags]
+            for line in recipe.ingredients:
+                category = line.get("category")
+                if category in LEGACY_CATEGORIES_PL:
+                    line["category"] = LEGACY_CATEGORIES_PL[category]
+        self.data.localized = True
+        self._store.async_delay_save(self.data.to_dict, SAVE_DELAY)
 
     @callback
     def _seed_tags(self) -> None:
@@ -198,7 +221,7 @@ class MealManager:
             if key == "title":
                 title = str(value).strip()
                 if not title:
-                    raise ValueError("recipe title is required")
+                    raise ValueError("podaj tytuł przepisu")
                 cleaned["title"] = title
             elif key == "tags":
                 cleaned["tags"] = _clean_tags(value)
@@ -264,7 +287,7 @@ class MealManager:
     def add_recipe(self, title: str, **fields: Any) -> str:
         cleaned = self._clean_recipe_fields({**fields, "title": title})
         if "title" not in cleaned:
-            raise ValueError("recipe title is required")
+            raise ValueError("podaj tytuł przepisu")
         recipe = Recipe(
             id=random_uuid_hex(),
             title=cleaned.pop("title"),
@@ -323,9 +346,9 @@ class MealManager:
     def add_tag(self, name: str, color: str = "") -> None:
         clean = str(name).strip()
         if not clean:
-            raise ValueError("tag name is required")
+            raise ValueError("podaj nazwę tagu")
         if any(_norm(t.name) == _norm(clean) for t in self.data.tags):
-            raise ValueError(f"tag already exists: {clean!r}")
+            raise ValueError(f"taki tag już istnieje: {clean!r}")
         self.data.tags.append(Tag(name=clean, color=str(color).strip()))
         self._save_and_notify()
 
@@ -342,11 +365,11 @@ class MealManager:
         if new_name is not None:
             clean = str(new_name).strip()
             if not clean:
-                raise ValueError("tag name is required")
+                raise ValueError("podaj nazwę tagu")
             if _norm(clean) != _norm(tag.name) and any(
                 _norm(t.name) == _norm(clean) for t in self.data.tags
             ):
-                raise ValueError(f"tag already exists: {clean!r}")
+                raise ValueError(f"taki tag już istnieje: {clean!r}")
             old = tag.name
             tag.name = clean
             # The tag string on a recipe *is* the reference, so carry it over.
@@ -361,8 +384,8 @@ class MealManager:
         used = self.tag_usage(tag.name)
         if used:
             raise ValueError(
-                f"{tag.name!r} is used by {used} recipe{'s' if used != 1 else ''} — "
-                "remove it from them first"
+                f"tag {tag.name!r} jest używany w przepisach ({used}) — "
+                "najpierw go z nich usuń"
             )
         self.data.tags = [t for t in self.data.tags if _norm(t.name) != _norm(tag.name)]
         self._save_and_notify()

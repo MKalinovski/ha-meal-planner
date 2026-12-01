@@ -89,7 +89,7 @@ def _resolve_addresses(host: str, port: int) -> list[str]:
     try:
         infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
     except socket.gaierror as err:
-        raise HomeAssistantError(f"could not resolve {host}") from err
+        raise HomeAssistantError(f"nie można rozwiązać adresu {host}") from err
     return [info[4][0] for info in infos]
 
 
@@ -107,9 +107,9 @@ async def _assert_public_url(hass: HomeAssistant, url: str) -> None:
     """
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
-        raise HomeAssistantError("only http:// and https:// URLs can be imported")
+        raise HomeAssistantError("można importować tylko adresy http:// i https://")
     if not parsed.hostname:
-        raise HomeAssistantError(f"not a usable URL: {url}")
+        raise HomeAssistantError(f"to nie jest poprawny adres: {url}")
 
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     for address in await hass.async_add_executor_job(
@@ -118,11 +118,11 @@ async def _assert_public_url(hass: HomeAssistant, url: str) -> None:
         try:
             ip = ipaddress.ip_address(address)
         except ValueError:  # pragma: no cover - getaddrinfo returns valid IPs
-            raise HomeAssistantError(f"could not resolve {parsed.hostname}") from None
+            raise HomeAssistantError(f"nie można rozwiązać adresu {parsed.hostname}") from None
         if not ip.is_global or ip.is_multicast:
             raise HomeAssistantError(
-                f"refusing to fetch {parsed.hostname}: it points at the "
-                f"non-public address {address}"
+                f"odmowa pobrania {parsed.hostname}: adres wskazuje na "
+                f"niepubliczny adres {address}"
             )
 
 
@@ -156,9 +156,9 @@ async def _fetch(
                 timeout=ClientTimeout(total=IMPORT_TIMEOUT),
             )
         except ClientError as err:
-            raise HomeAssistantError(f"could not fetch {current}: {err}") from err
+            raise HomeAssistantError(f"nie udało się pobrać {current}: {err}") from err
         except TimeoutError as err:
-            raise HomeAssistantError(f"{current} timed out") from err
+            raise HomeAssistantError(f"{current} nie odpowiedział na czas") from err
 
         async with response:
             if response.status in _REDIRECT_STATUSES and "location" in response.headers:
@@ -168,17 +168,17 @@ async def _fetch(
             host = urlparse(current).netloc
             if response.status in _BLOCKED_STATUSES:
                 raise HomeAssistantError(
-                    f"{host} blocks automated fetching (HTTP {response.status}); "
-                    "this recipe has to be entered by hand"
+                    f"{host} blokuje automatyczne pobieranie (HTTP {response.status}); "
+                    "ten przepis trzeba wpisać ręcznie"
                 )
             if response.status != 200:
-                raise HomeAssistantError(f"{host} returned HTTP {response.status}")
+                raise HomeAssistantError(f"{host} zwrócił HTTP {response.status}")
 
             content_type = (response.headers.get("content-type") or "").split(";")[0]
             if not content_type.strip().lower().startswith(allowed_types):
                 raise HomeAssistantError(
-                    f"{host} served {content_type or 'no content type'}, "
-                    "which isn't what we asked for"
+                    f"{host} zwrócił {content_type or 'brak typu treści'}, "
+                    "a nie stronę z przepisem"
                 )
 
             charset = response.charset
@@ -186,10 +186,10 @@ async def _fetch(
             async for chunk in response.content.iter_chunked(16384):
                 body.extend(chunk)
                 if len(body) > max_bytes:
-                    raise HomeAssistantError(f"{host} sent more than {max_bytes} bytes")
+                    raise HomeAssistantError(f"{host} wysłał więcej niż {max_bytes} bajtów")
             return bytes(body), current, charset
 
-    raise HomeAssistantError(f"too many redirects starting at {url}")
+    raise HomeAssistantError(f"za dużo przekierowań, zaczynając od {url}")
 
 
 _META_CHARSET_RE = re.compile(rb'charset=["\']?([\w-]+)', re.I)
@@ -784,7 +784,7 @@ def _page_title(html: str) -> str:
             title = _text(match.group(1))
             if title:
                 return title.split(" | ")[0].split(" - ")[0].strip()
-    return "Imported recipe"
+    return "Zaimportowany przepis"
 
 
 def _draft_from_node(
@@ -976,7 +976,7 @@ async def _ai_generate(
     if isinstance(data, str):  # some providers hand back the raw JSON text
         data = json.loads(data)
     if not isinstance(data, dict):
-        raise HomeAssistantError("the AI task did not return an object")
+        raise HomeAssistantError("zadanie AI nie zwróciło obiektu")
     return data
 
 
@@ -1048,8 +1048,8 @@ async def _ai_normalize(
     ingredients = _clean_ai_ingredients(data.get("ingredients"))
     if len(ingredients) != len(raw_lines):
         raise HomeAssistantError(
-            f"the AI returned {len(ingredients)} ingredients for "
-            f"{len(raw_lines)} lines"
+            f"AI zwróciło {len(ingredients)} składników dla "
+            f"{len(raw_lines)} linii"
         )
     draft["ingredients"] = ingredients
 
@@ -1082,7 +1082,7 @@ async def _ai_extract(
 
     ingredients = _clean_ai_ingredients(data.get("ingredients"))
     if not ingredients:
-        raise HomeAssistantError("the AI found no ingredients on that page")
+        raise HomeAssistantError("AI nie znalazło składników na tej stronie")
 
     steps = [str(s).strip() for s in data.get("steps") or [] if str(s).strip()]
     node = {"keywords": [t for t in data.get("tags") or [] if isinstance(t, str)]}
@@ -1173,14 +1173,14 @@ async def async_import_recipe(
     if use_ai and ai_entity is None:
         if len(_ai_entities(hass)) > 1:
             warnings.append(
-                "Several AI task entities exist and none is set as the default, "
-                "so ingredient categories were left empty. Set a preferred AI "
-                "task entity to have one used automatically."
+                "Jest kilka encji zadań AI i żadna nie jest domyślna, "
+                "więc kategorie składników zostały puste. Ustaw preferowaną "
+                "encję zadań AI, aby była używana automatycznie."
             )
         else:
             warnings.append(
-                "No AI task entity is set up, so ingredient categories were left "
-                "empty. Add one (Ollama is local and free) for a cleaner import."
+                "Nie skonfigurowano encji zadań AI, więc kategorie składników "
+                "zostały puste. Dodaj ją (Ollama działa lokalnie i za darmo), aby import był dokładniejszy."
             )
 
     used_ai = False
@@ -1194,8 +1194,8 @@ async def async_import_recipe(
         draft = _draft_from_node(node, final_url, html, known_tags)
         if draft.pop("_trimmed", False):
             warnings.append(
-                "This site marks its whole article up as the method, so the "
-                "intro was trimmed off. Check the steps."
+                "Ta strona oznacza cały artykuł jako sposób przygotowania, więc "
+                "wstęp został obcięty. Sprawdź kroki."
             )
         raw_lines = raw_ingredient_lines(node)
         if ai_entity and raw_lines:
@@ -1205,33 +1205,33 @@ async def async_import_recipe(
             except (HomeAssistantError, ValueError, KeyError) as err:
                 # The deterministic parse is already in the draft; keep it.
                 _LOGGER.debug("AI normalization failed: %s", err)
-                warnings.append(f"AI cleanup failed ({err}); used the plain parse.")
+                warnings.append(f"Porządkowanie przez AI nie powiodło się ({err}); użyto zwykłego odczytu.")
     elif ai_entity:
         source = SOURCE_AI
         draft = await _ai_extract(hass, ai_entity, html, final_url, known_tags)
         used_ai = True
         warnings.append(
-            "This page has no recipe markup, so the AI read it off the page. "
-            "Check the quantities."
+            "Ta strona nie ma znaczników przepisu, więc AI odczytało go z treści. "
+            "Sprawdź ilości."
         )
     else:
         raise HomeAssistantError(
-            f"{urlparse(final_url).netloc} publishes no recipe markup, and no AI "
-            "task entity is configured to read the page instead"
+            f"{urlparse(final_url).netloc} nie publikuje znaczników przepisu, a nie "
+            "skonfigurowano encji zadań AI, która odczytałaby stronę"
         )
 
     if not draft["ingredients"]:
-        raise HomeAssistantError(f"no ingredients found at {final_url}")
+        raise HomeAssistantError(f"nie znaleziono składników pod {final_url}")
 
     if not draft["steps"]:
-        warnings.append("No method was found; you'll need to add the steps.")
+        warnings.append("Nie znaleziono sposobu przygotowania; dodaj kroki samodzielnie.")
 
     image_urls = draft.pop("_image_urls", [])
     if download_photo and image_urls:
         if path := await _download_photo(hass, image_urls):
             draft["photos"] = [path]
         else:
-            warnings.append("The recipe photo could not be downloaded.")
+            warnings.append("Nie udało się pobrać zdjęcia przepisu.")
 
     return {
         "draft": draft,

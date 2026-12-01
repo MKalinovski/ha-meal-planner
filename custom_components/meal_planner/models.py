@@ -82,6 +82,8 @@ class MealData:
     # Set once the presets have been seeded. Without it, deleting every tag
     # would look identical to a fresh store and the presets would come back.
     tags_seeded: bool = False
+    # Set once the English presets of older versions were renamed to Polish.
+    localized: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -89,6 +91,7 @@ class MealData:
             "plan": {k: dataclasses.asdict(v) for k, v in self.plan.items()},
             "tags": [dataclasses.asdict(t) for t in self.tags],
             "tags_seeded": self.tags_seeded,
+            "localized": self.localized,
         }
 
     @classmethod
@@ -98,4 +101,5 @@ class MealData:
             plan={k: _build(PlanEntry, v) for k, v in raw.get("plan", {}).items()},
             tags=[_build(Tag, t) for t in raw.get("tags", [])],
             tags_seeded=bool(raw.get("tags_seeded", False)),
+            localized=bool(raw.get("localized", False)),
         )

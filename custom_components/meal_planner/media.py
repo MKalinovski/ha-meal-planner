@@ -64,7 +64,7 @@ def _encode(raw: bytes) -> bytes:
             # No `exif=` argument -> the metadata is not carried over.
             img.save(out, format="JPEG", quality=85, optimize=True)
     except UnidentifiedImageError as err:
-        raise ValueError("the uploaded file is not a readable image") from err
+        raise ValueError("przesłany plik nie jest czytelnym obrazem") from err
     return out.getvalue()
 
 

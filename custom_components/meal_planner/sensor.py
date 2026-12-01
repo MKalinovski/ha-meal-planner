@@ -32,7 +32,7 @@ async def async_setup_entry(
 class PlannedThisWeekSensor(SensorEntity):
     # No device, so an explicit name -> sensor.meal_planner_planned_this_week.
     _attr_has_entity_name = False
-    _attr_name = "Meal planner planned this week"
+    _attr_name = "Posiłki zaplanowane w tym tygodniu"
     _attr_icon = "mdi:silverware-fork-knife"
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_should_poll = False

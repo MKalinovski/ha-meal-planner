@@ -4,7 +4,7 @@ DOMAIN = "meal_planner"
 
 # Frontend wiring. Keep these in sync with frontend/src/const.ts and build.mjs.
 PANEL_URL_PATH = "meal-planner"  # sidebar route -> /meal-planner
-PANEL_TITLE = "Meals"
+PANEL_TITLE = "Posiłki"
 PANEL_ICON = "mdi:silverware-fork-knife"
 PANEL_ELEMENT = "meal-planner-panel"  # matches the custom element name
 
@@ -38,20 +38,39 @@ EVENT_UPDATED = f"{DOMAIN}_updated"
 
 # Meal plan slots, in day order (also the calendar/planner sort order).
 SLOTS: tuple[str, ...] = ("breakfast", "lunch", "dinner", "snack")
+SLOT_LABELS: dict[str, str] = {
+    "breakfast": "Śniadanie",
+    "lunch": "Obiad",
+    "dinner": "Kolacja",
+    "snack": "Przekąska",
+}
 
 # Seeded into the managed tag vocabulary the first time the store loads. After
 # that the vocabulary is the user's — this list is never re-applied.
 DEFAULT_TAGS: tuple[str, ...] = (
-    "breakfast",
-    "lunch",
-    "dinner",
-    "light",
-    "sweet",
-    "meat",
-    "fruit",
-    "vegan",
-    "quick",
+    "śniadanie",
+    "obiad",
+    "kolacja",
+    "lekkie",
+    "słodkie",
+    "mięsne",
+    "owocowe",
+    "wegańskie",
+    "szybkie",
 )
+# Older versions seeded the vocabulary in English. The first start after the
+# switch to Polish renames those untouched presets once (see MealManager).
+LEGACY_TAGS_PL: dict[str, str] = {
+    "breakfast": "śniadanie",
+    "lunch": "obiad",
+    "dinner": "kolacja",
+    "light": "lekkie",
+    "sweet": "słodkie",
+    "meat": "mięsne",
+    "fruit": "owocowe",
+    "vegan": "wegańskie",
+    "quick": "szybkie",
+}
 
 # The shopping-list integration we export to (services contract, no imports).
 SHOPPING_DOMAIN = "family_shopping"
@@ -77,14 +96,26 @@ AI_TEXT_MAX_CHARS = 12000
 # importer to it keeps `export_to_shopping` merging tidily instead of scattering
 # the same item across "veg", "produce" and "Vegetables".
 INGREDIENT_CATEGORIES: tuple[str, ...] = (
-    "produce",
-    "meat",
-    "seafood",
-    "dairy",
-    "bakery",
-    "pantry",
-    "spices",
-    "frozen",
-    "drinks",
-    "other",
+    "warzywa i owoce",
+    "mięso",
+    "ryby",
+    "nabiał",
+    "pieczywo",
+    "spiżarnia",
+    "przyprawy",
+    "mrożonki",
+    "napoje",
+    "inne",
 )
+LEGACY_CATEGORIES_PL: dict[str, str] = {
+    "produce": "warzywa i owoce",
+    "meat": "mięso",
+    "seafood": "ryby",
+    "dairy": "nabiał",
+    "bakery": "pieczywo",
+    "pantry": "spiżarnia",
+    "spices": "przyprawy",
+    "frozen": "mrożonki",
+    "drinks": "napoje",
+    "other": "inne",
+}
