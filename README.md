@@ -41,6 +41,8 @@ every change.
 | Recipe catalog: fetch, files, refresh schedule | `catalog.py` |
 | Recipe catalog: record shapes + faceted search (no HA imports) | `catalog_index.py` |
 | Country names / demonyms / ISO codes (generated) | `countries.py` ← `tools/gen_countries.py` |
+| World map geometry (generated) | `frontend/world.json` ← `frontend/build-world.mjs` |
+| World map element | `frontend/src/world-map.ts` |
 
 ### Recipe catalog and the "Odkrywaj" tab
 
@@ -83,6 +85,22 @@ shuffle. A recipe card opens its ingredients and method with "Zapisz w moich"
 and "Dodaj do planu" (the copy is made only once a slot is picked); an idea
 opens its description, Wikipedia, a web search for a recipe, and "Dodaj
 przepis" (the editor with its name and country filled in).
+
+Above the filters sits a **world map**: each country is shaded by how many
+dishes it has under the current filters (the country facet, log scale), a click
+shows just that country, Shift/Ctrl-click adds one, and +/−, Ctrl+wheel, pinch
+and drag zoom and pan. A chip strip of the busiest countries sits under it (the
+keyboard and small-screen way in). **"Losuj kraj"** draws a country among those
+with dishes under the current filters, skipping the last five draws; with
+"tylko pełne przepisy" only countries with own or TheMealDB recipes count. The
+map zooms to it, and a banner offers "Losuj danie" there.
+
+The map ships no library: `npm run world` (`frontend/build-world.mjs`) projects
+world-atlas `countries-50m` (Natural Earth, public domain) once with d3-geo,
+simplifies it, and writes SVG path strings to
+`custom_components/meal_planner/frontend/world.json` (~124 KB, committed). HA
+serves it next to the bundle with long cache headers; the panel asks for it
+with the bundle's `?v=` hash.
 
 TheMealDB is English, and its titles stay English for now. It has no cooking
 times, so `max_minutes` matches only your own recipes. Plan:

@@ -10,6 +10,7 @@ PANEL_ELEMENT = "meal-planner-panel"  # matches the custom element name
 
 FRONTEND_URL_BASE = "/meal_planner_frontend"  # served static path prefix
 FRONTEND_SCRIPT = "meal_planner.js"  # built bundle in frontend/
+WORLD_MAP_FILE = "world.json"
 
 # Recipe photos. Files live under config/<domain>/media (conventions §4); the
 # store only ever holds the served path. Both views require auth — the frontend

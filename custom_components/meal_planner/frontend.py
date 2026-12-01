@@ -23,6 +23,7 @@ from .const import (
     PANEL_ICON,
     PANEL_TITLE,
     PANEL_URL_PATH,
+    WORLD_MAP_FILE,
 )
 
 # Static-path + extra-JS registration is process-global and can't be undone, so
@@ -42,6 +43,11 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
     """Serve the bundle and register the panel. Safe to call on every setup."""
     js_url = f"{FRONTEND_URL_BASE}/{FRONTEND_SCRIPT}"
     js_path = Path(__file__).parent / "frontend" / FRONTEND_SCRIPT
+    # The Odkrywaj world map: pre-projected country paths, fetched by the panel on
+    # first use (built by frontend/build-world.mjs). The panel asks for it with the
+    # bundle's ?v=, so long cache headers are safe.
+    world_url = f"{FRONTEND_URL_BASE}/{WORLD_MAP_FILE}"
+    world_path = Path(__file__).parent / "frontend" / WORLD_MAP_FILE
 
     # Browsers cache an ES module by URL, so a rebuilt bundle would keep serving
     # the old panel until a hard reload. Hang the content hash off the URL: the
@@ -51,7 +57,10 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
 
     if not hass.data.get(_STATIC_REGISTERED):
         await hass.http.async_register_static_paths(
-            [StaticPathConfig(js_url, str(js_path), False)]
+            [
+                StaticPathConfig(js_url, str(js_path), False),
+                StaticPathConfig(world_url, str(world_path), True),
+            ]
         )
         # Load the module on all dashboards so the custom card element is defined.
         frontend.add_extra_js_url(hass, versioned_url)

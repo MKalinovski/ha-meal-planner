@@ -34,7 +34,9 @@ import {
   type Recipe,
   plural,
 } from "./state";
-import { countryFlag, countryLabel, countryOptions } from "./country";
+import { countryFlag, countryLabel, countryName, countryOptions } from "./country";
+import "./world-map";
+import type { CountryClickDetail } from "./world-map";
 
 type Tab = "recipes" | "discover" | "planner" | "shopping";
 const TABS: Tab[] = ["recipes", "discover", "planner", "shopping"];
@@ -82,6 +84,30 @@ function dailySeed(): number {
 }
 
 const DISCOVER_PAGE = 48;
+/** Countries in the chip strip under the map before "więcej". */
+const STRIP_COUNTRIES = 14;
+/** "Losuj kraj" skips this many recent draws. */
+const ROLL_MEMORY = 5;
+
+const STORE_PREFIX = "meal_planner.discover.";
+/** A small UI preference from localStorage; private mode or a full disk just means defaults. */
+function readPref<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(STORE_PREFIX + key);
+    return raw === null ? fallback : (JSON.parse(raw) as T);
+  } catch {
+    return fallback;
+  }
+}
+function writePref(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(STORE_PREFIX + key, JSON.stringify(value));
+  } catch {
+    // Not remembered; nothing else depends on it.
+  }
+}
+const WIDE = window.matchMedia?.("(min-width: 640px)").matches ?? true;
+const TOUCH = window.matchMedia?.("(pointer: coarse)").matches ?? false;
 /** Tag chips shown before "więcej". */
 const DISCOVER_TAGS_FOLDED = 10;
 
@@ -236,6 +262,10 @@ const SEARCH_ICON = html`
 
 const ICON_CLOSE = "M6 6l12 12M18 6L6 18";
 const ICON_FILTER = "M4 6h16M7 12h10M10 18h4";
+const ICON_GLOBE =
+  "M12 21a9 9 0 100-18 9 9 0 000 18zM3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 010 18M12 3a14 14 0 000 18";
+const ICON_DOWN = "M6 9l6 6 6-6";
+const ICON_UP = "M6 15l6-6 6 6";
 const ICON_SHUFFLE = "M16 4h4v4M4 20l16-16M20 16v4h-4M15 15l5 5M4 4l5 5";
 const ICON_PLUS = "M12 5v14M5 12h14";
 const ICON_MINUS = "M19 13H5v-2h14v2Z";
@@ -286,7 +316,16 @@ export class MealPlannerPanel extends HaBaseElement {
   @state() private _dLoading = false;
   /** A search failed outright (not "nothing matched"). */
   @state() private _dError = "";
-  @state() private _dFiltersOpen = window.matchMedia?.("(min-width: 640px)").matches ?? true;
+  @state() private _dFiltersOpen = WIDE;
+  @state() private _dMapOpen: boolean = readPref("mapOpen", WIDE);
+  /** "Losuj kraj" draws only among countries with full recipes. */
+  @state() private _dFullOnly: boolean = readPref("fullOnly", true);
+  /** Tell the map to zoom to and pulse a country; `seq` repeats the same one. */
+  @state() private _dFocus: { code: string; seq: number } | null = null;
+  /** The country "Losuj kraj" picked; its banner shows while it is the filter. */
+  @state() private _dRolled = "";
+  @state() private _dRolling = false;
+  @state() private _dAllCountries = false;
   @state() private _dAllTags = false;
   @state() private _dIncludeDraft = "";
   @state() private _dExcludeDraft = "";
@@ -660,7 +699,171 @@ export class MealPlannerPanel extends HaBaseElement {
 
   private _patchFilters(patch: Partial<DiscoverFilters>): void {
     this._dFilters = { ...this._dFilters, ...patch };
+    // The map stops pointing at a drawn country once it's no longer the filter.
+    if (this._dFocus && !this._dFilters.countries.includes(this._dFocus.code)) this._dFocus = null;
     this._queueDiscover(0);
+  }
+
+  /** Map click / country chip: show just this country; again = show all. Shift etc. adds. */
+  private _pickCountry(code: string, add = false): void {
+    const current = this._dFilters.countries;
+    let countries: string[];
+    if (add) countries = current.includes(code) ? current.filter((c) => c !== code) : [...current, code];
+    else countries = current.length === 1 && current[0] === code ? [] : [code];
+    this._patchFilters({ countries });
+  }
+
+  /**
+   * Draw a cuisine among the countries that have dishes under the current filters,
+   * skipping the last few draws. With "tylko pełne przepisy" the pool (and then the
+   * listing) is limited to own and TheMealDB recipes.
+   */
+  private async _rollCountry(): Promise<void> {
+    if (this._dRolling) return;
+    this._dRolling = true;
+    try {
+      const f = this._dFilters;
+      const full = this._dFullOnly;
+      const sources: CatalogSource[] = full ? ["mine", "mealdb"] : f.sources;
+      let counts = this._dFacets?.country ?? {};
+      const sameSources = sources.length === f.sources.length && sources.every((s) => f.sources.includes(s));
+      if (!sameSources || !this._dFacets) {
+        const res = (await this._call("catalog_search", {
+          ...this._searchParams({ ...f, sources }),
+          limit: 0,
+        })) as CatalogSearchResult | undefined;
+        counts = res?.facets.country ?? {};
+      }
+      const pool = Object.keys(counts).filter((c) => counts[c] > 0);
+      if (!pool.length) {
+        this._showToast("Żaden kraj nie ma dań przy tych filtrach.");
+        return;
+      }
+      const recent = readPref<string[]>("rolled", []);
+      let candidates = pool.filter((c) => !recent.includes(c) && !f.countries.includes(c));
+      if (!candidates.length) candidates = pool.length > 1 ? pool.filter((c) => c !== recent[0]) : pool;
+      const code = candidates[Math.floor(Math.random() * candidates.length)];
+      writePref("rolled", [code, ...recent.filter((c) => c !== code)].slice(0, ROLL_MEMORY));
+
+      this._dRolled = code;
+      this._patchFilters({ countries: [code], sources });
+      this._dFocus = { code, seq: (this._dFocus?.seq ?? 0) + 1 };
+    } catch (err) {
+      this._showToast(`Nie udało się wylosować: ${errorMessage(err)}`);
+    } finally {
+      this._dRolling = false;
+    }
+  }
+
+  /** One random dish under the current filters, opened straight away. */
+  private async _rollDish(): Promise<void> {
+    try {
+      const res = (await this._call("catalog_search", {
+        ...this._searchParams(),
+        sort: "random",
+        seed: Math.floor(Math.random() * 2 ** 31),
+        offset: 0,
+        limit: 1,
+      })) as CatalogSearchResult | undefined;
+      const item = res?.items[0];
+      if (item) this._openDish(item);
+      else this._showToast("Nic nie pasuje do filtrów.");
+    } catch (err) {
+      this._showToast(`Nie udało się wylosować: ${errorMessage(err)}`);
+    }
+  }
+
+  private _toggleMap(): void {
+    this._dMapOpen = !this._dMapOpen;
+    writePref("mapOpen", this._dMapOpen);
+  }
+
+  private _renderMapSection(): TemplateResult {
+    const counts = this._dFacets?.country ?? {};
+    return html`
+      <div class="map-bar">
+        <button class="map-toggle" aria-expanded=${this._dMapOpen} @click=${() => this._toggleMap()}>
+          ${icon(ICON_GLOBE, 18, 2)}
+          <span>Mapa kuchni</span>
+          ${icon(this._dMapOpen ? ICON_UP : ICON_DOWN, 16, 2.4)}
+        </button>
+        <label class="full-only" title="Losuj tylko kraje, które mają pełne przepisy">
+          <input
+            type="checkbox"
+            .checked=${this._dFullOnly}
+            @change=${(e: Event) => {
+              this._dFullOnly = (e.target as HTMLInputElement).checked;
+              writePref("fullOnly", this._dFullOnly);
+            }}
+          />
+          tylko pełne przepisy
+        </label>
+        <button class="btn primary roll-btn" ?disabled=${this._dRolling} @click=${() => this._rollCountry()}>
+          🎲 Losuj kraj
+        </button>
+      </div>
+      ${this._dMapOpen
+        ? html`<meal-planner-world-map
+              .counts=${counts}
+              .selected=${this._dFilters.countries}
+              .zoomTarget=${this._dFocus}
+              @country-click=${(e: CustomEvent<CountryClickDetail>) =>
+                this._pickCountry(e.detail.code, e.detail.add)}
+            ></meal-planner-world-map>
+            <div class="sub map-hint">
+              ${TOUCH
+                ? "Im ciemniejszy kraj, tym więcej dań. Dotknij kraj, aby je pokazać; dwa palce przybliżają."
+                : "Im ciemniejszy kraj, tym więcej dań. Kliknij kraj, aby je pokazać; Shift + klik dodaje kolejny. Ctrl + kółko przybliża."}
+            </div>`
+        : nothing}
+      ${this._renderCountryStrip(counts)}
+      ${this._renderRollBanner()}
+    `;
+  }
+
+  /** The map as a list: the busiest countries as chips (also the keyboard way in). */
+  private _renderCountryStrip(counts: Record<string, number>): TemplateResult | typeof nothing {
+    const selected = this._dFilters.countries;
+    const ranked = Object.entries(counts)
+      .filter(([code, n]) => n > 0 && !selected.includes(code))
+      .sort((a, b) => b[1] - a[1] || countryName(a[0]).localeCompare(countryName(b[0]), "pl"));
+    if (!ranked.length && !selected.length) return nothing;
+    const shown = this._dAllCountries ? ranked : ranked.slice(0, STRIP_COUNTRIES);
+    return html`<div class=${classMap({ "chips country-strip": true, wrap: this._dAllCountries })}>
+      ${selected.map((code) =>
+        this._facetChip(countryLabel(code), counts[code] ?? 0, true, () => this._pickCountry(code, true)),
+      )}
+      ${shown.map(([code, n]) =>
+        this._facetChip(countryLabel(code), n, false, () => this._pickCountry(code)),
+      )}
+      ${ranked.length > STRIP_COUNTRIES
+        ? html`<button class="link-btn strip-more" @click=${() => (this._dAllCountries = !this._dAllCountries)}>
+            ${this._dAllCountries ? "mniej" : `wszystkie kraje (${ranked.length + selected.length})`}
+          </button>`
+        : nothing}
+    </div>`;
+  }
+
+  private _renderRollBanner(): TemplateResult | typeof nothing {
+    const code = this._dRolled;
+    const f = this._dFilters;
+    if (!code || f.countries.length !== 1 || f.countries[0] !== code) return nothing;
+    const n = this._dTotal;
+    return html`<div class="roll-banner" role="status">
+      <span class="roll-flag" aria-hidden="true">${countryFlag(code)}</span>
+      <div class="roll-text">
+        <div class="roll-title">Wylosowano: ${countryName(code)}</div>
+        <div class="sub">
+          ${this._dLoading ? "Szukam dań…" : `${n} ${plural(n, "danie", "dania", "dań")} do odkrycia`}
+        </div>
+      </div>
+      <button class="btn secondary roll-dish" ?disabled=${!n} @click=${() => this._rollDish()}>
+        Losuj danie
+      </button>
+      <button class="link-btn" ?disabled=${this._dRolling} @click=${() => this._rollCountry()}>
+        Jeszcze raz
+      </button>
+    </div>`;
   }
 
   private _clearFilters(): void {
@@ -681,28 +884,33 @@ export class MealPlannerPanel extends HaBaseElement {
     return Object.values(status.sources).some((s) => s.refreshing && s.count === 0);
   }
 
+  /** `catalog_search` params for the current query and filters. */
+  private _searchParams(f: DiscoverFilters = this._dFilters): Record<string, unknown> {
+    const query = this._dQuery.trim();
+    return {
+      query,
+      countries: f.countries,
+      tags: f.tags,
+      sources: f.sources,
+      include: f.include,
+      exclude: f.exclude,
+      ...(f.maxMinutes ? { max_minutes: f.maxMinutes } : {}),
+      // "Domyślnie" browses in a daily shuffle and ranks by match once there's a query.
+      sort: f.sort === "default" && !query ? "random" : f.sort,
+      seed: f.seed,
+    };
+  }
+
   /** `append` = the next page; otherwise a fresh listing from the top. */
   private async _searchDiscover(append = false): Promise<void> {
     if (!this.hass) return;
     clearTimeout(this._dTimer);
     const seq = ++this._dSeq;
-    const f = this._dFilters;
-    const query = this._dQuery.trim();
-    // "Domyślnie" browses in a daily shuffle and ranks by match once there's a query.
-    const sort = f.sort === "default" && !query ? "random" : f.sort;
     this._dLoading = true;
     this._dRecipeCount = this._state.recipes.length;
     try {
       const res = (await this._call("catalog_search", {
-        query,
-        countries: f.countries,
-        tags: f.tags,
-        sources: f.sources,
-        include: f.include,
-        exclude: f.exclude,
-        ...(f.maxMinutes ? { max_minutes: f.maxMinutes } : {}),
-        sort,
-        seed: f.seed,
+        ...this._searchParams(),
         offset: append ? this._dItems.length : 0,
         limit: DISCOVER_PAGE,
       })) as CatalogSearchResult | undefined;
@@ -770,6 +978,7 @@ export class MealPlannerPanel extends HaBaseElement {
           ${active ? html`<span class="count-badge">${active}</span>` : nothing}
         </button>
       </div>
+      ${this._renderMapSection()}
       ${this._dFiltersOpen ? this._renderDiscoverFilters() : this._renderActiveFilters()}
       ${this._renderDiscoverResults()}
     `;
@@ -3611,6 +3820,98 @@ export class MealPlannerPanel extends HaBaseElement {
       }
 
       /* --- odkrywaj --- */
+      .map-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px 14px;
+        flex-wrap: wrap;
+        margin: 2px 0 10px;
+      }
+      .map-toggle {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        border: none;
+        background: none;
+        padding: 6px 2px;
+        font: inherit;
+        font-size: 0.95rem;
+        font-weight: 600;
+        color: var(--primary-text-color);
+        cursor: pointer;
+      }
+      .full-only {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-left: auto;
+        font-size: 0.82rem;
+        color: var(--secondary-text-color);
+        cursor: pointer;
+      }
+      .full-only input {
+        accent-color: var(--primary-color);
+        width: 16px;
+        height: 16px;
+        margin: 0;
+      }
+      .roll-btn {
+        padding: 10px 16px;
+      }
+      .map-hint {
+        margin: 6px 2px 10px;
+        font-size: 0.76rem;
+      }
+      .country-strip {
+        margin-bottom: 4px;
+      }
+      .country-strip .chip {
+        text-transform: none;
+      }
+      .strip-more {
+        flex: 0 0 auto;
+        white-space: nowrap;
+      }
+      .roll-banner {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px 14px;
+        padding: 12px 16px;
+        margin: 4px 0 14px;
+        border-radius: 16px;
+        border: 1px solid color-mix(in srgb, var(--accent-color, #ff9800) 55%, transparent);
+        background: color-mix(in srgb, var(--accent-color, #ff9800) 12%, var(--card-background-color));
+        animation: roll-in 0.35s ease-out;
+      }
+      @keyframes roll-in {
+        from {
+          opacity: 0;
+          transform: translateY(-6px);
+        }
+      }
+      .roll-flag {
+        font-size: 2rem;
+        line-height: 1;
+      }
+      .roll-text {
+        flex: 1 1 160px;
+      }
+      .roll-title {
+        font-weight: 700;
+        font-size: 1.02rem;
+      }
+      .roll-dish {
+        padding: 9px 16px;
+      }
+      @media (max-width: 480px) {
+        .full-only {
+          margin-left: 0;
+        }
+        .roll-btn {
+          width: 100%;
+        }
+      }
       .discover-bar {
         display: flex;
         gap: 8px;
