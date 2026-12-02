@@ -22,6 +22,12 @@ Updates show up in HACS automatically when a new GitHub release is published.
 - `sensor.meal_planner_planned_this_week` — count of meals planned in the next
   7 days.
 - Sidebar **Meals** panel + a **Meals this week** dashboard card.
+- **Odkrywaj** (0.2.0): ~790 TheMealDB recipes and ~2500 Wikidata dish ideas
+  beside your own, faceted filters, a world map of cuisines, "Losuj kraj",
+  and — with an `ai_task` entity — "Na co masz ochotę?" suggestions, Polish
+  titles, Polish copies and recipes written for ideas. Details below.
+- Services for automations and Nestor: `suggest`, `random_country`,
+  `search_catalog`, and `add_to_plan` by catalog `ref`.
 
 ## Architecture
 
@@ -147,8 +153,31 @@ today..today+6, "This week") calls `family_shopping.add_items` with each item's
 `source` set to `meal:<recipe title>`. If `family_shopping` isn't loaded it
 raises a clear error. Returns `{ list_id, item_ids, item_count }`.
 
-Also: `meal_planner.add_to_plan { date, slot, recipe, servings? }` (recipe by
-title, case-insensitive).
+Also: `meal_planner.add_to_plan { date, slot, recipe | ref, servings? }` —
+a recipe by title (case-insensitive), or a dish by `ref` from the services
+below; a catalog recipe is copied into your recipes first.
+
+### Catalog services (for automations and Nestor)
+
+Response-only, with short flat answers a voice assistant can read out. Each
+dish carries `ref`, `title`, `kind` (own recipe / catalog recipe / idea),
+`countries` (English names), `minutes` when known and, from `suggest`, a
+`reason`. Countries can be given as ISO codes or names in English or Polish.
+Bad input (an unknown country, an idea passed to `add_to_plan`) raises a
+validation error that says why.
+
+| Service | Does |
+|---|---|
+| `meal_planner.suggest` | `text` (+ `include_ideas`, `countries`, `max_minutes`) → up to 5 dishes with reasons; `picked_by` is `ai` or `word matching`, `note` explains a fallback |
+| `meal_planner.random_country` | `only_full_recipes` (default true), `dishes` (1–10) → a random country with dishes, and a few of them |
+| `meal_planner.search_catalog` | `query`, `countries`, `tags`, `sources`, `max_minutes`, `limit` (≤25) → `total` + dishes |
+
+**Nestor** calls services through its tiered allowlist, and `meal_planner` is
+not on the default "auto" list, so these calls would wait for approval. To let
+Nestor answer "what should we eat?" directly, add `meal_planner.suggest`,
+`meal_planner.random_country` and `meal_planner.search_catalog` (and, if you
+want it to plan meals too, `meal_planner.add_to_plan`) to the **auto** list in
+Nestor's options (Settings → Devices & services → Nestor → Configure).
 
 ### Events
 

@@ -36,7 +36,7 @@
     },
     "add_to_plan": {
       "name": "Dodaj do planu",
-      "description": "Planuje przepis (wskazany tytułem, wielkość liter bez znaczenia) na dzień i posiłek. Zastępuje to, co było zaplanowane. Zwraca id wpisu.",
+      "description": "Planuje przepis (wskazany tytułem albo daniem z katalogu przez ref) na dzień i posiłek. Zastępuje to, co było zaplanowane. Zwraca id wpisu (a dla ref także zaplanowany przepis).",
       "fields": {
         "date": {
           "name": "Data",
@@ -48,11 +48,81 @@
         },
         "recipe": {
           "name": "Przepis",
-          "description": "Tytuł przepisu (wielkość liter bez znaczenia)."
+          "description": "Tytuł przepisu (wielkość liter bez znaczenia). Podaj to albo ref."
         },
         "servings": {
           "name": "Porcje",
           "description": "Planowana liczba porcji. Domyślnie tyle, ile w przepisie."
+        },
+        "ref": {
+          "name": "Danie z katalogu",
+          "description": "Ref dania z usług suggest / search_catalog / random_country („mealdb:52772”, „mine:<id>”). Przepis z katalogu najpierw kopiuje się do Twoich (albo używa wcześniejszej kopii). Pomysłów z Wikidaty nie da się zaplanować."
+        }
+      }
+    },
+    "suggest": {
+      "name": "Zaproponuj dania",
+      "description": "„Na co mamy ochotę?” Do 5 dań dla zdania w dowolnym języku, z Twoich przepisów i katalogu, każde z krótkim uzasadnieniem. Używa skonfigurowanego zadania AI (jedno zapytanie; pomija to, co było w planie przez ostatnie 7 dni); bez AI dopasowuje słowa. Zwraca dania z ref, które przyjmuje add_to_plan.",
+      "fields": {
+        "text": {
+          "name": "Tekst",
+          "description": "Na co masz ochotę, np. „coś rozgrzewającego z ciecierzycą, bez mięsa”."
+        },
+        "include_ideas": {
+          "name": "Także pomysły",
+          "description": "Uwzględnij też dania, które mają nazwę, ale nie mają przepisu (Wikidata)."
+        },
+        "countries": {
+          "name": "Kraje",
+          "description": "Tylko te kuchnie — kody ISO albo nazwy po polsku lub angielsku."
+        },
+        "max_minutes": {
+          "name": "Maks. minut",
+          "description": "Tylko dania, które zajmują najwyżej tyle (czas dań z katalogu szacuje AI)."
+        }
+      }
+    },
+    "random_country": {
+      "name": "Losuj kuchnię",
+      "description": "Losuje kraj, który ma dania, dla inspiracji, i zwraca kilka jego dań (z ref, które przyjmuje add_to_plan).",
+      "fields": {
+        "only_full_recipes": {
+          "name": "Tylko pełne przepisy",
+          "description": "Losuj tylko spośród krajów z Twoimi przepisami albo przepisami z katalogu (nie samymi pomysłami)."
+        },
+        "dishes": {
+          "name": "Liczba dań",
+          "description": "Ile dań wylosowanego kraju zwrócić."
+        }
+      }
+    },
+    "search_catalog": {
+      "name": "Szukaj przepisów",
+      "description": "Szuka w Twoich przepisach i w katalogu (przepisy TheMealDB, pomysły z Wikidaty) po słowach, kraju, tagu i czasie. Zwraca dania z ref, które przyjmuje add_to_plan.",
+      "fields": {
+        "query": {
+          "name": "Szukane słowa",
+          "description": "Słowa, które muszą wystąpić (tytuł, składniki, tagi, kraj)."
+        },
+        "countries": {
+          "name": "Kraje",
+          "description": "Któraś z tych kuchni — kody ISO albo nazwy po polsku lub angielsku."
+        },
+        "tags": {
+          "name": "Tagi",
+          "description": "Wszystkie te tagi, np. [\"zupa\"], [\"deser\", \"wegetariańskie\"]."
+        },
+        "sources": {
+          "name": "Źródła",
+          "description": "Któreś z: mine (Twoje), mealdb (przepisy z katalogu), wikidata (pomysły). Domyślnie wszystkie."
+        },
+        "max_minutes": {
+          "name": "Maks. minut",
+          "description": "Tylko dania, które zajmują najwyżej tyle."
+        },
+        "limit": {
+          "name": "Limit",
+          "description": "Ile dań zwrócić (1–25)."
         }
       }
     }

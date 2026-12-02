@@ -36,8 +36,9 @@ export_to_shopping:
 add_to_plan:
   name: Add to plan
   description: >-
-    Plan a recipe (looked up by title, case-insensitive) for a date and slot.
-    Replaces whatever was planned for that date+slot. Returns the entry id.
+    Plan a recipe (by title, case-insensitive, or a catalog dish by ref) for a
+    date and slot. Replaces whatever was planned for that date+slot. Returns the
+    entry id (and, for a ref, the recipe it planned).
   fields:
     date:
       name: Date
@@ -60,9 +61,17 @@ add_to_plan:
             - snack
     recipe:
       name: Recipe
-      description: Recipe title (case-insensitive).
-      required: true
+      description: Recipe title (case-insensitive). Give this or `ref`.
       example: Spaghetti Bolognese
+      selector:
+        text:
+    ref:
+      name: Catalog dish
+      description: >-
+        A dish ref from suggest / search_catalog / random_country ("mealdb:52772",
+        "mine:<id>"). A catalog recipe is copied into your recipes first (or its
+        earlier copy is reused). Wikidata ideas can't be planned.
+      example: "mealdb:52772"
       selector:
         text:
     servings:
@@ -73,4 +82,115 @@ add_to_plan:
         number:
           min: 1
           max: 20
+          mode: box
+
+suggest:
+  name: Suggest dishes
+  description: >-
+    "What do we feel like eating?" Up to 5 dishes for a sentence in any language,
+    from own recipes and the recipe catalog, each with a short reason. Uses the
+    configured AI task (one call; it avoids what was planned in the last 7 days);
+    without AI it matches words. Returns dishes with refs that add_to_plan takes.
+  fields:
+    text:
+      name: Text
+      description: What you feel like, e.g. "something warming with chickpeas, no meat".
+      required: true
+      example: coś rozgrzewającego z ciecierzycą, bez mięsa
+      selector:
+        text:
+    include_ideas:
+      name: Include ideas
+      description: Also consider dishes that have a name but no recipe (Wikidata).
+      default: false
+      selector:
+        boolean:
+    countries:
+      name: Countries
+      description: Only these cuisines — ISO codes or names in English or Polish.
+      example: '["IT", "Grecja"]'
+      selector:
+        object:
+    max_minutes:
+      name: Max minutes
+      description: Only dishes that take at most this long (catalog times are AI estimates).
+      example: 45
+      selector:
+        number:
+          min: 5
+          max: 600
+          mode: box
+
+random_country:
+  name: Random cuisine
+  description: >-
+    Pick a random country that has dishes, for inspiration, and return a few of
+    its dishes (refs that add_to_plan takes).
+  fields:
+    only_full_recipes:
+      name: Only full recipes
+      description: Draw only among countries with own or catalog recipes (not just ideas).
+      default: true
+      selector:
+        boolean:
+    dishes:
+      name: Dishes
+      description: How many dishes of that country to return.
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 10
+          mode: box
+
+search_catalog:
+  name: Search recipes
+  description: >-
+    Search own recipes and the recipe catalog (TheMealDB recipes, Wikidata
+    ideas) by words, country, tag and time. Returns dishes with refs that
+    add_to_plan takes.
+  fields:
+    query:
+      name: Query
+      description: Words that must all appear (title, ingredients, tags, country).
+      example: chicken curry
+      selector:
+        text:
+    countries:
+      name: Countries
+      description: Any of these cuisines — ISO codes or names in English or Polish.
+      example: '["PL"]'
+      selector:
+        object:
+    tags:
+      name: Tags
+      description: All of these tags, e.g. ["zupa"], ["deser", "wegetariańskie"].
+      selector:
+        object:
+    sources:
+      name: Sources
+      description: Any of mine, mealdb (catalog recipes), wikidata (ideas). Default all.
+      selector:
+        select:
+          multiple: true
+          options:
+            - mine
+            - mealdb
+            - wikidata
+    max_minutes:
+      name: Max minutes
+      description: Only dishes that take at most this long.
+      selector:
+        number:
+          min: 5
+          max: 600
+          mode: box
+    limit:
+      name: Limit
+      description: How many dishes to return (1–25).
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 25
           mode: box
