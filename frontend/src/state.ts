@@ -36,8 +36,9 @@ export interface Recipe {
  * unlike the editor's own photos, which are staged locally until save.
  */
 export interface ImportResult {
-  draft: Omit<Recipe, "id" | "created_at" | "origin">;
-  /** "json-ld" | "microdata" | "ai" — how the recipe was read. */
+  /** `origin` only from `catalog_idea_recipe` (the idea it was written for). */
+  draft: Omit<Recipe, "id" | "created_at" | "origin"> & { origin?: Recipe["origin"] };
+  /** "json-ld" | "microdata" | "ai" — how the recipe was read; "ai_idea" — written by AI for a catalog idea. */
   source: string;
   /** Whether an AI task cleaned up / extracted the recipe (categories, etc.). */
   used_ai: boolean;
@@ -54,8 +55,10 @@ export interface CatalogItem {
   title_en: string;
   countries: string[];
   tags: string[];
-  /** 0 = unknown (TheMealDB never says). */
+  /** 0 = unknown (TheMealDB never says, until the AI estimates it). */
   minutes: number;
+  /** `minutes` is an AI estimate, shown as "~45 min". */
+  minutes_est?: boolean;
   /** Absolute thumbnail URL (catalog); "" for own recipes. */
   thumb: string;
   /** Stored media path (own recipes; sign before showing). */
@@ -76,6 +79,20 @@ export interface CatalogStatus {
   enabled: boolean;
   countries: number;
   sources: Record<"mealdb" | "wikidata", CatalogSourceStatus>;
+  /** The ai_task entity the catalog uses; "" = none (word matching only). */
+  ai_entity: string;
+  /** Polish titles for TheMealDB, translated in the background by AI. */
+  i18n: { translated: number; total: number; running: boolean; error: string };
+}
+
+/** `meal_planner/catalog_suggest` ("Na co masz ochotę?"). */
+export interface SuggestResult {
+  items: (CatalogItem & { reason: string })[];
+  /** False = word matching stood in; `notice` says why. */
+  used_ai: boolean;
+  notice: string;
+  /** Dishes the filters allowed (what the AI chose from). */
+  candidates: number;
 }
 
 export interface CatalogSearchResult {

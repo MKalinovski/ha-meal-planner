@@ -43,6 +43,7 @@ every change.
 | Country names / demonyms / ISO codes (generated) | `countries.py` ← `tools/gen_countries.py` |
 | World map geometry (generated) | `frontend/world.json` ← `frontend/build-world.mjs` |
 | World map element | `frontend/src/world-map.ts` |
+| AI over the catalog: suggest, translate, idea recipes | `catalog_ai.py` |
 
 ### Recipe catalog and the "Odkrywaj" tab
 
@@ -70,6 +71,9 @@ WebSocket commands:
 | `meal_planner/catalog_refresh` | start a refresh now (`force`, `sources[]`); `started: false` if one is running |
 | `meal_planner/catalog_subscribe` | pushes `status` on every change (download progress) |
 | `meal_planner/catalog_adopt` | `ref` (+ `use_ai`) → copies a TheMealDB recipe into your recipes (photo, parsed ingredients, country, 4 servings; AI assigns shopping categories if an `ai_task` entity exists) and returns `{recipe_id, created, used_ai, warnings}`. A second adopt of the same dish reuses the copy (`Recipe.origin.ref`). Wikidata ideas are refused (`not_a_recipe`). |
+| `meal_planner/catalog_suggest` | `text` (+ `include_ideas` and the search filters) → up to 5 dishes with a Polish `reason`, picked by one `ai_task` call from every dish the filters allow; without AI (or on failure / the provider's limit) the best word matches, and `notice` says why → `items`, `used_ai`, `notice`, `candidates` |
+| `meal_planner/catalog_idea_recipe` | `ref` of a Wikidata idea → an AI-written recipe draft in the `import_url` shape (`source: "ai_idea"`, photo from Wikimedia, `origin` = the idea); nothing is saved. Errors: `not_found`, `not_an_idea`, `ai_failed` (also without an AI entity) |
+| `meal_planner/catalog_translate` | translate the TheMealDB titles now, skipping the back-off; `reset: true` forgets every translation first → `started`, `status` |
 
 Recipes carry `country` (ISO alpha-2; set in the editor or the recipe view, or
 read from `recipeCuisine` on URL import — "Kuchnia włoska" → `IT`) and, for
@@ -102,9 +106,33 @@ simplifies it, and writes SVG path strings to
 serves it next to the bundle with long cache headers; the panel asks for it
 with the bundle's `?v=` hash.
 
-TheMealDB is English, and its titles stay English for now. It has no cooking
-times, so `max_minutes` matches only your own recipes. Plan:
-`docs/meal-discover.md` in the suite repo.
+### AI over the catalog (`catalog_ai.py`)
+
+Everything goes through the `ai_task` entity the URL importer already uses (no
+API keys here; Gemini's free tier works — prefer Flash-Lite for its daily
+limit). Each job is **one** call:
+
+- **"Na co masz ochotę?"** — the Odkrywaj tab's top box; `catalog_suggest`.
+  The AI chooses from up to 1500 candidate lines (~35–45k tokens: too much for
+  small local models, narrow with filters there) and knows what was planned in
+  the last 7 days. Invented refs are dropped.
+- **Polish titles + time estimates** — in the background once an AI entity
+  exists (after a TheMealDB download, and on the 6-hour check): 100 titles per
+  call, 15 s apart, ~8 calls for the whole catalog, kept in
+  `config/meal_planner/catalog/i18n.json` and laid over the records (the English
+  title moves to `title_en` and stays searchable; estimated times carry
+  `minutes_est` and show as "~45 min"). A failure pauses it for 6 h, the
+  provider's limit for 24 h. `status.i18n` reports progress.
+- **A copy in Polish** — `catalog_adopt` with AI translates the ingredients
+  (with shopping categories, one line per line) and the method.
+- **A recipe for an idea** — `catalog_idea_recipe`; the draft opens in the
+  editor and starts with a "written by AI, check it" line.
+
+Without an AI entity the catalog still works in English, and the suggestion
+box falls back to word matching (any word of the sentence, Polish endings, a
+~80-word Polish → English ingredient list).
+
+Plan: `docs/meal-discover.md` in the suite repo.
 
 ### Ingredient aggregation
 

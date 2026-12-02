@@ -4,7 +4,7 @@ import { classMap } from "lit/directives/class-map.js";
 import { styleMap } from "lit/directives/style-map.js";
 import { HaBaseElement } from "./ha/base-element";
 import { sharedStyles } from "./ha/styles";
-import { callBackend, signMedia, subscribeState, uploadPhoto } from "./ha/ws";
+import { callBackend, signMedia, subscribeCatalog, subscribeState, uploadPhoto } from "./ha/ws";
 import type { UnsubscribeFunc } from "./ha/types";
 import { SLOTS } from "./const";
 import {
@@ -29,6 +29,7 @@ import {
   type CatalogRecord,
   type CatalogSearchResult,
   type CatalogStatus,
+  type SuggestResult,
   type ImportResult,
   type MealState,
   type Recipe,
@@ -174,6 +175,8 @@ interface Draft {
   country: string;
   /** Photos the importer already stored server-side, as served paths. */
   importedPhotos: string[];
+  /** A recipe the AI wrote for a catalog idea remembers which one. */
+  origin: { ref?: string; url?: string };
 }
 
 const SLOT_LABELS: Record<string, string> = {
@@ -226,6 +229,7 @@ const blankDraft = (): Draft => ({
   sourceUrl: "",
   country: "",
   importedPhotos: [],
+  origin: {},
 });
 
 const icon = (path: string, width = 20, strokeWidth = 2.2) => html`
@@ -326,6 +330,15 @@ export class MealPlannerPanel extends HaBaseElement {
   @state() private _dRolled = "";
   @state() private _dRolling = false;
   @state() private _dAllCountries = false;
+
+  // "Na co masz ochotę?"
+  @state() private _askText = "";
+  /** Also let the AI pick Wikidata ideas (dishes without a recipe). */
+  @state() private _askIdeas = false;
+  @state() private _asking = false;
+  @state() private _askResult: SuggestResult | null = null;
+  /** The idea whose recipe the AI is writing ("" = none). */
+  @state() private _writingRef = "";
   @state() private _dAllTags = false;
   @state() private _dIncludeDraft = "";
   @state() private _dExcludeDraft = "";
@@ -375,6 +388,9 @@ export class MealPlannerPanel extends HaBaseElement {
   private _dSeq = 0;
   /** Own recipes the last Odkrywaj search saw; a change re-runs the search. */
   private _dRecipeCount = -1;
+  private _catalogUnsub?: Promise<UnsubscribeFunc>;
+  /** Translated titles the listing was last built with; more = search again. */
+  private _dTranslated = -1;
   private _wakeLock?: { release: () => Promise<void> } | null;
   private _week = weekDates();
 
@@ -389,6 +405,8 @@ export class MealPlannerPanel extends HaBaseElement {
     super.disconnectedCallback();
     void this._unsub?.then((u) => u());
     this._unsub = undefined;
+    void this._catalogUnsub?.then((u) => u());
+    this._catalogUnsub = undefined;
     clearTimeout(this._toastTimer);
     clearTimeout(this._pickerTimer);
     clearTimeout(this._dTimer);
@@ -596,6 +614,7 @@ export class MealPlannerPanel extends HaBaseElement {
     // First visit, or the catalog was still downloading when the tab was left.
     const stale = this._dFacets === null || (this._dStatus && this._catalogBusy(this._dStatus));
     if (tab === "discover" && stale) void this._searchDiscover();
+    if (tab === "discover") this._watchCatalog();
   }
 
   private _renderFab(): TemplateResult {
@@ -884,6 +903,163 @@ export class MealPlannerPanel extends HaBaseElement {
     return Object.values(status.sources).some((s) => s.refreshing && s.count === 0);
   }
 
+  /**
+   * Follow the catalog's status while the panel is open: background title
+   * translation lands in batches, and each batch should show up in the listing.
+   */
+  private _watchCatalog(): void {
+    if (!this.hass || this._catalogUnsub) return;
+    this._catalogUnsub = subscribeCatalog<CatalogStatus>(this.hass, (status) => {
+      this._dStatus = status;
+      const translated = status.i18n?.translated ?? 0;
+      if (this._dTranslated >= 0 && translated !== this._dTranslated && this._tab === "discover") {
+        this._dTranslated = translated;
+        this._queueDiscover(800);
+      }
+    });
+    this._catalogUnsub.catch(() => (this._catalogUnsub = undefined));
+  }
+
+  /** The current filters as `catalog_suggest` takes them (no query, order or page). */
+  private _suggestFilters(): Record<string, unknown> {
+    const f = this._dFilters;
+    return {
+      countries: f.countries,
+      tags: f.tags,
+      sources: f.sources,
+      include: f.include,
+      exclude: f.exclude,
+      ...(f.maxMinutes ? { max_minutes: f.maxMinutes } : {}),
+    };
+  }
+
+  private async _ask(): Promise<void> {
+    const text = this._askText.trim();
+    if (!text || this._asking) return;
+    this._asking = true;
+    try {
+      this._askResult = (await this._call("catalog_suggest", {
+        text,
+        include_ideas: this._askIdeas,
+        ...this._suggestFilters(),
+      })) as SuggestResult;
+    } catch (err) {
+      this._showToast(`Nie udało się: ${errorMessage(err)}`);
+    } finally {
+      this._asking = false;
+    }
+  }
+
+  private _renderAskBox(): TemplateResult {
+    const hasAi = !!this._dStatus?.ai_entity;
+    const filters = this._dActiveCount;
+    return html`<div class="ask">
+      <label class="ask-label" for="ask-input">✨ Na co masz ochotę?</label>
+      <div class="ask-row">
+        <input
+          id="ask-input"
+          class="input"
+          maxlength="300"
+          placeholder="np. coś rozgrzewającego z ciecierzycą, bez mięsa, na szybko"
+          .value=${this._askText}
+          @input=${(e: Event) => (this._askText = (e.target as HTMLInputElement).value)}
+          @keydown=${(e: KeyboardEvent) => e.key === "Enter" && this._ask()}
+        />
+        <button
+          class="btn primary"
+          ?disabled=${!this._askText.trim() || this._asking}
+          @click=${() => this._ask()}
+        >
+          ${this._asking ? "Szukam…" : "Zaproponuj"}
+        </button>
+      </div>
+      <div class="ask-foot">
+        <label class="full-only">
+          <input
+            type="checkbox"
+            .checked=${this._askIdeas}
+            @change=${(e: Event) => (this._askIdeas = (e.target as HTMLInputElement).checked)}
+          />
+          także pomysły bez przepisu
+        </label>
+        <span class="sub">
+          ${hasAi ? "Propozycje od AI" : "Bez AI: dopasowanie po słowach"}${filters
+            ? ` · uwzględniam filtry (${filters})`
+            : ""}
+        </span>
+      </div>
+      ${this._askResult ? this._renderSuggestions(this._askResult) : nothing}
+    </div>`;
+  }
+
+  private _renderSuggestions(res: SuggestResult): TemplateResult {
+    return html`<div class="suggestions" aria-live="polite">
+      <div class="suggest-head">
+        <span class="field-label">${res.used_ai ? "Propozycje AI" : "Pasujące dania"}</span>
+        <button class="icon-btn" aria-label="Zamknij propozycje" @click=${() => (this._askResult = null)}>
+          ${icon(ICON_CLOSE, 14, 2.4)}
+        </button>
+      </div>
+      ${res.notice ? html`<div class="notice">${res.notice}</div>` : nothing}
+      ${res.items.length
+        ? res.items.map(
+            (item) => html`<div
+              class="suggest-row"
+              role="button"
+              tabindex="0"
+              @click=${() => this._openDish(item)}
+              @keydown=${(e: KeyboardEvent) => e.key === "Enter" && this._openDish(item)}
+            >
+              <span class="pick-thumb">${this._catalogThumb(item)}</span>
+              <div class="pick-main">
+                <div class="pick-title">${item.title}</div>
+                <div class="sub">
+                  ${[this._countriesLabel(item.countries), SOURCE_BADGE[item.source], this._minutesLabel(item)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+                <div class="suggest-reason">${item.reason}</div>
+              </div>
+              ${item.has_recipe
+                ? html`<button
+                    class="dish-plan inline"
+                    aria-label=${`Dodaj „${item.title}” do planu`}
+                    @click=${(e: Event) => {
+                      e.stopPropagation();
+                      this._placeDish(item);
+                    }}
+                  >
+                    ${icon(ICON_PLUS, 15, 2.8)} Do planu
+                  </button>`
+                : nothing}
+            </div>`,
+          )
+        : html`<div class="empty small">Nic nie pasuje. Opisz to inaczej albo zdejmij filtry.</div>`}
+    </div>`;
+  }
+
+  /** "45 min", "~45 min" for an AI estimate, "" when unknown. */
+  private _minutesLabel(item: CatalogItem): string {
+    return item.minutes ? `${item.minutes_est ? "~" : ""}${item.minutes} min` : "";
+  }
+
+  /** The AI writes a recipe for an idea; it opens in the editor for review. */
+  private async _writeIdeaRecipe(item: CatalogItem): Promise<void> {
+    if (this._writingRef) return;
+    this._writingRef = item.ref;
+    try {
+      const res = (await this._call("catalog_idea_recipe", { ref: item.ref })) as ImportResult;
+      this._draft = blankDraft();
+      this._resetImport();
+      await this._applyImport(res);
+      this._sheet = { kind: "add" };
+    } catch (err) {
+      this._showToast(`AI nie napisało przepisu: ${errorMessage(err)}`);
+    } finally {
+      this._writingRef = "";
+    }
+  }
+
   /** `catalog_search` params for the current query and filters. */
   private _searchParams(f: DiscoverFilters = this._dFilters): Record<string, unknown> {
     const query = this._dQuery.trim();
@@ -919,6 +1095,7 @@ export class MealPlannerPanel extends HaBaseElement {
       this._dTotal = res.total;
       this._dFacets = res.facets;
       this._dStatus = res.status;
+      this._dTranslated = res.status.i18n?.translated ?? 0;
       this._dError = "";
       if (this._catalogBusy(res.status) && this._tab === "discover") {
         // First download: look again shortly, so the catalog appears by itself.
@@ -943,6 +1120,7 @@ export class MealPlannerPanel extends HaBaseElement {
   private _renderDiscover(): TemplateResult {
     const active = this._dActiveCount;
     return html`
+      ${this._renderAskBox()}
       <div class="discover-bar">
         <div class="search">
           ${SEARCH_ICON}
@@ -1120,7 +1298,9 @@ export class MealPlannerPanel extends HaBaseElement {
       </div>
       ${f.maxMinutes
         ? html`<div class="sub filter-hint">
-            Katalog nie podaje czasu, więc ten filtr zostawia tylko Twoje przepisy.
+            ${this._dStatus?.i18n?.translated
+              ? "Czas dań z katalogu to szacunek AI (oznaczony ~); pomysły bez przepisu nie mają czasu."
+              : "Katalog nie podaje czasu, więc ten filtr zostawia tylko Twoje przepisy."}
           </div>`
         : nothing}
       ${this._dActiveCount
@@ -1251,7 +1431,9 @@ export class MealPlannerPanel extends HaBaseElement {
       ${notice}
       <div class="results-head">
         <span class="sub">${total} ${plural(total, "danie", "dania", "dań")}</span>
-        ${this._dLoading ? html`<span class="sub">Szukam…</span>` : nothing}
+        ${this._dLoading
+          ? html`<span class="sub">Szukam…</span>`
+          : this._renderTranslationState()}
       </div>
       <div class="dish-grid">${items.map((item) => this._renderDishCard(item, copied.has(item.ref)))}</div>
       ${items.length < total
@@ -1264,6 +1446,16 @@ export class MealPlannerPanel extends HaBaseElement {
           </button>`
         : nothing}
     `;
+  }
+
+  private _renderTranslationState(): TemplateResult | typeof nothing {
+    const i18n = this._dStatus?.i18n;
+    if (!i18n) return nothing;
+    if (i18n.running) {
+      return html`<span class="sub">Tłumaczę tytuły na polski (AI): ${i18n.translated}/${i18n.total}</span>`;
+    }
+    if (i18n.error) return html`<span class="sub" title=${i18n.error}>${i18n.error}</span>`;
+    return nothing;
   }
 
   /** "🇮🇹 Włochy", or the first two of several countries and how many more. */
@@ -1281,7 +1473,7 @@ export class MealPlannerPanel extends HaBaseElement {
   }
 
   private _renderDishCard(item: CatalogItem, copied: boolean): TemplateResult {
-    const meta = [this._countriesLabel(item.countries), item.minutes ? `${item.minutes} min` : ""]
+    const meta = [this._countriesLabel(item.countries), this._minutesLabel(item)]
       .filter(Boolean)
       .join(" · ");
     return html`
@@ -1501,7 +1693,9 @@ export class MealPlannerPanel extends HaBaseElement {
       ${d.description ? html`<p class="dish-desc">${d.description}</p>` : nothing}
       <div class="notice">
         To pomysł na danie, bez przepisu. Znajdź przepis w sieci i wklej jego link w „Dodaj przepis” —
-        składniki i kroki wczytają się same.
+        składniki i kroki wczytają się same.${this._dStatus?.ai_entity
+          ? " Albo poproś AI o przepis: otworzy się w edytorze do sprawdzenia."
+          : ""}
       </div>
       <div class="dish-links">
         ${d.wiki_url
@@ -1514,7 +1708,21 @@ export class MealPlannerPanel extends HaBaseElement {
         >
       </div>
       <div class="sheet-actions">
-        <button class="btn primary" @click=${() => this._newRecipeFromIdea(item)}>Dodaj przepis</button>
+        <button
+          class=${this._dStatus?.ai_entity ? "btn secondary" : "btn primary"}
+          @click=${() => this._newRecipeFromIdea(item)}
+        >
+          Dodaj przepis
+        </button>
+        ${this._dStatus?.ai_entity
+          ? html`<button
+              class="btn primary"
+              ?disabled=${!!this._writingRef}
+              @click=${() => this._writeIdeaRecipe(item)}
+            >
+              ${this._writingRef === item.ref ? "AI pisze przepis…" : "✨ Napisz przepis (AI)"}
+            </button>`
+          : nothing}
       </div>
     `;
   }
@@ -2014,10 +2222,15 @@ export class MealPlannerPanel extends HaBaseElement {
             )}
           </div>
           ${r.origin?.url
-            ? html`<div class="sub">
-                Skopiowano z katalogu
-                <a href=${r.origin.url} target="_blank" rel="noopener noreferrer">TheMealDB</a>.
-              </div>`
+            ? r.origin.ref?.startsWith("wd:")
+              ? html`<div class="sub">
+                  Przepis napisany przez AI dla dania z
+                  <a href=${r.origin.url} target="_blank" rel="noopener noreferrer">Wikipedii</a>.
+                </div>`
+              : html`<div class="sub">
+                  Skopiowano z katalogu
+                  <a href=${r.origin.url} target="_blank" rel="noopener noreferrer">TheMealDB</a>.
+                </div>`
             : nothing}
           ${r.description ? html`<p class="sub">${r.description}</p>` : nothing}
           <div class="sub time-line">
@@ -2452,13 +2665,15 @@ export class MealPlannerPanel extends HaBaseElement {
           </button>
         </div>
 
-        ${this._importSource
-          ? html`<div class="sub">
-              Odczytano ze strony: ${SOURCE_LABELS[this._importSource] ?? this._importSource}${this._importUsedAi && this._importSource !== "ai"
-                ? ", poprawione przez AI"
-                : ""}. Sprawdź przed zapisaniem.
-            </div>`
-          : nothing}
+        ${this._importSource === "ai_idea"
+          ? html`<div class="sub">Przepis napisało AI na podstawie nazwy dania z katalogu.</div>`
+          : this._importSource
+            ? html`<div class="sub">
+                Odczytano ze strony: ${SOURCE_LABELS[this._importSource] ?? this._importSource}${this._importUsedAi && this._importSource !== "ai"
+                  ? ", poprawione przez AI"
+                  : ""}. Sprawdź przed zapisaniem.
+              </div>`
+            : nothing}
         ${this._importWarnings.length
           ? html`<ul class="warnings">
               ${this._importWarnings.map((w) => html`<li>${w}</li>`)}
@@ -2709,48 +2924,52 @@ export class MealPlannerPanel extends HaBaseElement {
     this._importSource = "";
     this._importUsedAi = false;
     try {
-      const { draft, source, used_ai, warnings } = (await this._call("import_url", {
-        url,
-      })) as ImportResult;
-
-      const ingredients = draft.ingredients.map((i) => ({
-        name: i.name,
-        // The backend keeps a numeric quantity numeric; the editor is text.
-        quantity: i.quantity === "" ? "" : String(i.quantity),
-        unit: i.unit,
-        category: i.category,
-      }));
-
-      // Whatever was staged locally is superseded by the import.
-      this._discardDraftPhotos();
-      this._draft = {
-        title: draft.title,
-        tags: draft.tags,
-        servings: draft.servings || 2,
-        photos: [],
-        ingredients: ingredients.length ? ingredients : [blankIngredient()],
-        stepsText: draft.steps.join("\n"),
-        description: draft.description,
-        prepMinutes: draft.prep_minutes,
-        cookMinutes: draft.cook_minutes,
-        nutrition: draft.nutrition,
-        sourceUrl: draft.source_url,
-        // Keep a country set before the import (by hand, or from a catalog idea) when the site has none.
-        country: draft.country || this._draft.country,
-        importedPhotos: draft.photos,
-      };
-
-      this._importSource = source;
-      this._importUsedAi = used_ai;
-      this._importWarnings = warnings;
-      await this._signImported(draft.photos);
-      this._showToast(`Zaimportowano „${draft.title}”`);
+      await this._applyImport((await this._call("import_url", { url })) as ImportResult);
     } catch (err) {
       this._showToast(`Import nie powiódł się: ${errorMessage(err)}`);
     } finally {
       this._importing = false;
     }
   };
+
+  /** An import or AI draft into the editor; the user reviews it before saving. */
+  private async _applyImport({ draft, source, used_ai, warnings }: ImportResult): Promise<void> {
+    const ingredients = draft.ingredients.map((i) => ({
+      name: i.name,
+      // The backend keeps a numeric quantity numeric; the editor is text.
+      quantity: i.quantity === "" ? "" : String(i.quantity),
+      unit: i.unit,
+      category: i.category,
+    }));
+
+    // Whatever was staged locally is superseded by the import.
+    this._discardDraftPhotos();
+    this._draft = {
+      title: draft.title,
+      tags: draft.tags,
+      servings: draft.servings || 2,
+      photos: [],
+      ingredients: ingredients.length ? ingredients : [blankIngredient()],
+      stepsText: draft.steps.join("\n"),
+      description: draft.description,
+      prepMinutes: draft.prep_minutes,
+      cookMinutes: draft.cook_minutes,
+      nutrition: draft.nutrition,
+      sourceUrl: draft.source_url,
+      // Keep a country set before the import (by hand, or from a catalog idea) when the site has none.
+      country: draft.country || this._draft.country,
+      importedPhotos: draft.photos,
+      origin: draft.origin ?? {},
+    };
+
+    this._importSource = source;
+    this._importUsedAi = used_ai;
+    this._importWarnings = warnings;
+    await this._signImported(draft.photos);
+    this._showToast(
+      draft.origin?.ref ? `AI napisało przepis „${draft.title}”` : `Zaimportowano „${draft.title}”`,
+    );
+  }
 
   private async _signImported(paths: string[]): Promise<void> {
     if (!this.hass || !paths.length) return;
@@ -2797,6 +3016,7 @@ export class MealPlannerPanel extends HaBaseElement {
         ...(Object.keys(d.nutrition).length ? { nutrition: d.nutrition } : {}),
         ...(d.sourceUrl ? { source_url: d.sourceUrl } : {}),
         ...(d.country ? { country: d.country } : {}),
+        ...(d.origin.ref ? { origin: d.origin } : {}),
       });
 
       this._discardDraftPhotos();
@@ -3820,6 +4040,83 @@ export class MealPlannerPanel extends HaBaseElement {
       }
 
       /* --- odkrywaj --- */
+      .ask {
+        background: color-mix(in srgb, var(--primary-color) 7%, var(--card-background-color));
+        border: 1px solid color-mix(in srgb, var(--primary-color) 30%, var(--divider-color));
+        border-radius: 16px;
+        padding: 12px 14px;
+        margin-bottom: 14px;
+      }
+      .ask-label {
+        display: block;
+        font-weight: 700;
+        margin-bottom: 8px;
+      }
+      .ask-row {
+        display: flex;
+        gap: 8px;
+      }
+      .ask-row .input {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+      .ask-row .btn {
+        padding: 10px 18px;
+        flex: 0 0 auto;
+      }
+      .ask-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 16px;
+        margin-top: 8px;
+      }
+      .ask-foot .full-only {
+        margin-left: 0;
+      }
+      .suggestions {
+        margin-top: 10px;
+      }
+      .suggest-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .suggest-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 0;
+        border-top: 1px solid var(--divider-color);
+        cursor: pointer;
+      }
+      .suggest-reason {
+        font-size: 0.85rem;
+        margin-top: 3px;
+        line-height: 1.4;
+      }
+      .dish-plan.inline {
+        margin: 0;
+        flex: 0 0 auto;
+      }
+      .empty.small {
+        padding: 18px 12px;
+      }
+      @media (max-width: 480px) {
+        .ask-row {
+          flex-direction: column;
+        }
+        .suggest-row {
+          flex-wrap: wrap;
+        }
+        .suggest-row .pick-main {
+          flex: 1 1 calc(100% - 60px);
+          min-width: 0;
+        }
+        .dish-plan.inline {
+          margin-left: 56px;
+        }
+      }
       .map-bar {
         display: flex;
         align-items: center;

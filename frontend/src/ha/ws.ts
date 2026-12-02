@@ -24,6 +24,17 @@ export function subscribeState<T = unknown>(
   );
 }
 
+// The catalog's status (download, translation progress), pushed on every change.
+export function subscribeCatalog<T = unknown>(
+  hass: HomeAssistant,
+  onStatus: (status: T) => void,
+): Promise<UnsubscribeFunc> {
+  return hass.connection.subscribeMessage<{ status: T }>(
+    (message) => onStatus(message.status),
+    { type: `${DOMAIN}/catalog_subscribe` },
+  );
+}
+
 // Photos are served by an auth-required view, which a plain `<img src>` can't
 // authenticate against. Trade the stored paths for signed, time-limited URLs.
 export async function signMedia(

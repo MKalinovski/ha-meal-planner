@@ -38,6 +38,7 @@ from .const import (
     SIGNAL_CATALOG_UPDATE,
     SIGNAL_UPDATE,
     SIGNED_URL_TTL,
+    SUGGEST_TEXT_MAX,
 )
 from .manager import MealManager
 from .media import async_remove_media
@@ -75,6 +76,9 @@ def async_register_websockets(hass: HomeAssistant) -> None:
         ws_catalog_refresh,
         ws_catalog_subscribe,
         ws_catalog_adopt,
+        ws_catalog_suggest,
+        ws_catalog_idea_recipe,
+        ws_catalog_translate,
     ):
         websocket_api.async_register_command(hass, handler)
     hass.data[_WS_REGISTERED] = True
@@ -517,3 +521,86 @@ async def ws_catalog_adopt(
         connection.send_error(msg["id"], "adopt_failed", str(err))
         return
     connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/catalog_suggest",
+        vol.Required("text"): vol.All(str, vol.Length(min=1, max=SUGGEST_TEXT_MAX)),
+        vol.Optional("include_ideas", default=False): bool,
+        vol.Optional("countries", default=[]): [str],
+        vol.Optional("tags", default=[]): [str],
+        vol.Optional("sources", default=[]): [vol.In(SOURCES)],
+        vol.Optional("include", default=[]): [str],
+        vol.Optional("exclude", default=[]): [str],
+        vol.Optional("max_minutes"): vol.All(int, vol.Range(min=1)),
+    }
+)
+@websocket_api.async_response
+async def ws_catalog_suggest(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """"Na co masz ochotę?": up to 5 dishes for a sentence, within the filters.
+
+    One ai_task call; without AI (or when it fails) the best word matches
+    stand in, and `notice` says why. Never an error for a missing provider.
+    """
+    result = await _catalog(hass).async_suggest(
+        msg["text"].strip(),
+        include_ideas=msg["include_ideas"],
+        countries=msg["countries"],
+        tags=msg["tags"],
+        sources=msg["sources"],
+        include=msg["include"],
+        exclude=msg["exclude"],
+        max_minutes=msg.get("max_minutes"),
+    )
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/catalog_idea_recipe", vol.Required("ref"): str}
+)
+@websocket_api.async_response
+async def ws_catalog_idea_recipe(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """A recipe written by AI for a Wikidata idea — a draft, nothing saved."""
+    try:
+        result = await _catalog(hass).async_idea_recipe(msg["ref"])
+    except KeyError as err:
+        connection.send_error(
+            msg["id"], websocket_api.const.ERR_NOT_FOUND, str(err.args[0] if err.args else err)
+        )
+        return
+    except ValueError as err:
+        connection.send_error(msg["id"], "not_an_idea", str(err))
+        return
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "ai_failed", str(err))
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/catalog_translate",
+        vol.Optional("reset", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_catalog_translate(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Translate the catalog titles now (skipping the back-off); `reset` starts over."""
+    catalog = _catalog(hass)
+    if msg["reset"]:
+        await catalog.async_reset_translations()
+    started = catalog.async_schedule_translate(force=True)
+    connection.send_result(msg["id"], {"started": started, "status": catalog.status()})

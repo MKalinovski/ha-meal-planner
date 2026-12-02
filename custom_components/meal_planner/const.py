@@ -123,6 +123,16 @@ CATALOG_PAGE_MAX = 200
 MEALDB_SERVINGS = 4
 MEALDB_MEAL_URL = "https://www.themealdb.com/meal/{id}"
 DATA_CATALOG = "catalog"
+
+# AI over the catalog (catalog_ai.py). Every job is one ai_task call; free tiers
+# allow a few dozen a day, so translation runs in batches with a gap and stops
+# for a long while after hitting the limit.
+CATALOG_I18N_FILE = "i18n"  # Polish titles + time estimates: catalog/i18n.json
+TRANSLATE_GAP = 15  # seconds between translation batches
+TRANSLATE_RETRY = timedelta(hours=6)  # after a failed batch
+TRANSLATE_RETRY_LIMITED = timedelta(hours=24)  # after the provider's daily limit
+SUGGEST_MAX_CANDIDATES = 1500  # dishes listed for one "Na co masz ochotę?" call
+SUGGEST_TEXT_MAX = 300
 SIGNAL_CATALOG_UPDATE = f"{DOMAIN}_catalog_update"
 
 # Suggested ingredient categories. family_shopping stores categories as free

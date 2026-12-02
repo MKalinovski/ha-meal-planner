@@ -48,6 +48,8 @@ SUMMARY_KEYS: tuple[str, ...] = (
     "countries",
     "tags",
     "minutes",
+    # True when `minutes` is an AI estimate (catalog dishes), not the author's.
+    "minutes_est",
     "thumb",
     "photo",
     "has_recipe",
@@ -527,3 +529,153 @@ def search(
             "source": dict(source_facet),
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# Polish titles (AI translations laid over the catalog)
+# ---------------------------------------------------------------------------
+
+
+def translated(record: dict[str, Any], entry: dict[str, Any] | None) -> dict[str, Any]:
+    """A catalog record with its stored translation applied.
+
+    The Polish title becomes `title` and the original moves to `title_en`, so
+    the listing reads in Polish and the search still finds the English name.
+    An estimated time fills `minutes` only where the source has none, flagged
+    `minutes_est` so the panel can say "~45 min".
+    """
+    if not entry:
+        return record
+    out = dict(record)
+    title = " ".join(str(entry.get("title") or "").split())
+    if title and fold(title) != fold(record.get("title", "")):
+        out["title"] = title
+        out["title_en"] = record.get("title", "")
+    try:
+        minutes = int(entry.get("minutes") or 0)
+    except (TypeError, ValueError):
+        minutes = 0
+    if 0 < minutes <= 24 * 60 and not record.get("minutes"):
+        out["minutes"] = minutes
+        out["minutes_est"] = True
+    return out
+
+
+# ---------------------------------------------------------------------------
+# "Na co masz ochotę?" — candidates for the AI, and the no-AI fallback
+# ---------------------------------------------------------------------------
+
+
+def candidate_line(record: dict[str, Any], *, max_ingredients: int = 10) -> str:
+    """One dish as one short line for the AI to choose from.
+
+    `ref | title | countries | kind | main ingredients | minutes`. Ideas are
+    marked IDEA: they have a name, not a recipe.
+    """
+    title = record.get("title", "")
+    if record.get("title_en"):
+        title = f"{title} ({record['title_en']})"
+    kind = ", ".join(
+        [*([record["category"]] if record.get("category") else []), *record.get("tags", [])]
+    )
+    if not record.get("has_recipe"):
+        kind = f"IDEA{', ' + kind if kind else ''}"
+    fields = [
+        record["ref"],
+        title,
+        ",".join(record.get("countries", [])),
+        kind,
+        ", ".join(record.get("ingredients", [])[:max_ingredients]),
+        str(record.get("minutes") or 0),
+    ]
+    return " | ".join(field.replace("|", "/").replace("\n", " ") for field in fields)
+
+
+# Words that say nothing about a dish ("mam ochotę na coś z…").
+_STOPWORDS = frozenset(
+    fold(word)
+    for word in """
+    a aby ale bez bo by cos coś czy dla do dzis dziś i ich jak jakis jakiś jakies jakieś
+    juz już lub ma mam mamy mi mnie moze może na nam nie niz niż o od ochote ochotę po
+    pod przez sie się tak to tylko troche trochę u w we z za ze zeby żeby chce chcę
+    chcemy chcialbym chciałbym chcialabym chciałabym cos jest bylo było danie dania
+    dzisiaj obiad kolacja sniadanie śniadanie zjesc zjeść zjem zjemy cus
+    something with want would like eat dish food some
+    """.split()
+)
+
+
+def _stem(word: str) -> str:
+    """Polish inflects the ending: "kurczakiem" should find "kurczak", "zupę" "zupa"."""
+    if len(word) <= 3:
+        return word
+    if len(word) <= 5:
+        return word[:-1]
+    return word[: max(4, len(word) - 3)]
+
+
+# The catalog is English; a sentence is Polish. Without AI, these let the common
+# ingredients and dish words meet: folded Polish stem -> English words.
+_PL_EN: dict[str, tuple[str, ...]] = {
+    "kurczak": ("chicken",), "kurcz": ("chicken",), "kurak": ("chicken",), "drob": ("chicken",),
+    "indyk": ("turkey",), "kaczk": ("duck",), "wolow": ("beef",), "wieprz": ("pork",),
+    "jagni": ("lamb",), "baranin": ("lamb", "mutton"), "koz": ("goat",), "boczek": ("bacon",),
+    "boczk": ("bacon",), "kielbas": ("sausage",), "szynk": ("ham",), "mies": ("meat",),
+    "ryb": ("fish",), "losos": ("salmon",), "tunczyk": ("tuna",), "dorsz": ("cod",),
+    "krewet": ("prawn", "shrimp"), "owoce morza": ("seafood",), "malz": ("mussel", "clam"),
+    "kalmar": ("squid",), "ryz": ("rice",), "makaron": ("pasta", "noodle", "spaghetti"),
+    "ziemniak": ("potato",), "kartof": ("potato",), "ciecierzy": ("chickpea",),
+    "soczewic": ("lentil",), "fasol": ("bean",), "groch": ("pea",), "grzyb": ("mushroom",),
+    "pieczark": ("mushroom",), "pomidor": ("tomato",), "cebul": ("onion",), "czosn": ("garlic",),
+    "marchew": ("carrot",), "marchw": ("carrot",), "kapust": ("cabbage",), "szpinak": ("spinach",),
+    "papryk": ("pepper", "paprika"), "baklazan": ("aubergine", "eggplant"),
+    "cukini": ("courgette", "zucchini"), "dyni": ("pumpkin", "squash"), "dynia": ("pumpkin", "squash"),
+    "brokul": ("broccoli",), "kalafior": ("cauliflower",), "ser": ("cheese",), "jajk": ("egg",),
+    "jaj": ("egg",), "mlek": ("milk",), "smietan": ("cream",), "maslo": ("butter",),
+    "czekolad": ("chocolate",), "jablk": ("apple",), "banan": ("banana",), "cytryn": ("lemon",),
+    "kokos": ("coconut",), "orzech": ("nut", "walnut", "peanut"), "migdal": ("almond",),
+    "zup": ("soup",), "gulasz": ("stew",), "ciast": ("cake", "pie"), "deser": ("dessert",),
+    "salat": ("salad",), "kanapk": ("sandwich",), "nalesnik": ("pancake",),
+    "pikant": ("spicy", "chilli"), "ostr": ("spicy", "chilli"), "slodk": ("sweet",),
+    "wegetari": ("vegetarian",), "wegan": ("vegan",), "tofu": ("tofu",), "imbir": ("ginger",),
+}
+
+
+def _english(word: str) -> tuple[str, ...]:
+    return tuple(en for key, ens in _PL_EN.items() if word.startswith(key) for en in ens)
+
+
+def keyword_rank(
+    records: Iterable[dict[str, Any]],
+    haystacks: dict[str, str],
+    text: str,
+    *,
+    limit: int = 5,
+) -> list[tuple[dict[str, Any], list[str]]]:
+    """Best word matches for a free sentence — the fallback when there is no AI.
+
+    Unlike `search`, any word may match (a sentence never matches in full).
+    A word found in the title counts double. Returns (record, matched words).
+    """
+    words = [w for w in dict.fromkeys(fold(text).split()) if len(w) >= 3 and w not in _STOPWORDS]
+    if not words:
+        return []
+    # Each word matches by its stem, or by an English equivalent.
+    concepts = [(word, (_stem(word), *_english(word))) for word in words]
+    scored: list[tuple[int, int, str, dict[str, Any], list[str]]] = []
+    for record in records:
+        hay = haystacks.get(record["ref"]) or haystack(record)
+        title = fold(f"{record.get('title', '')} {record.get('title_en', '')}")
+        matched = [word for word, forms in concepts if any(f in hay for f in forms)]
+        if not matched:
+            continue
+        score = sum(
+            2 if any(f in title for f in forms) else 1
+            for word, forms in concepts
+            if word in matched
+        )
+        scored.append(
+            (-score, _SOURCE_RANK.get(record["source"], 9), fold(record.get("title", "")), record, matched)
+        )
+    scored.sort(key=lambda item: item[:3])
+    return [(record, matched) for *_, record, matched in scored[:limit]]
