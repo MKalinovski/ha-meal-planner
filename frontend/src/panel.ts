@@ -3122,7 +3122,10 @@ export class MealPlannerPanel extends HaBaseElement {
         display: flex;
         flex-direction: column;
         position: relative;
-        height: 100%;
+        /* HA wraps custom panels in <ha-panel-custom>, which has no height of
+           its own, so 100% would collapse to the content height. */
+        height: 100vh;
+        height: 100dvh;
         overflow: hidden;
         background: var(--primary-background-color);
       }
