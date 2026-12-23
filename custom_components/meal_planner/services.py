@@ -50,12 +50,29 @@ SERVICE_ADD_TO_PLAN = "add_to_plan"
 SERVICE_SUGGEST = "suggest"
 SERVICE_RANDOM_COUNTRY = "random_country"
 SERVICE_SEARCH_CATALOG = "search_catalog"
+SERVICE_ADD_RECIPE = "add_recipe"
 _SERVICES = (
     SERVICE_EXPORT_TO_SHOPPING,
     SERVICE_ADD_TO_PLAN,
     SERVICE_SUGGEST,
     SERVICE_RANDOM_COUNTRY,
     SERVICE_SEARCH_CATALOG,
+    SERVICE_ADD_RECIPE,
+)
+
+_ADD_RECIPE_SCHEMA = vol.Schema(
+    {
+        vol.Required("title"): cv.string,
+        vol.Optional("description"): cv.string,
+        vol.Optional("servings"): vol.Coerce(int),
+        vol.Optional("prep_minutes"): vol.Coerce(int),
+        vol.Optional("cook_minutes"): vol.Coerce(int),
+        vol.Optional("tags"): vol.All(cv.ensure_list, [cv.string]),
+        # Each: {name, quantity?, unit?, category?, optional?}
+        vol.Optional("ingredients"): vol.All(cv.ensure_list, [dict]),
+        vol.Optional("steps"): vol.All(cv.ensure_list, [cv.string]),
+        vol.Optional("source_url"): cv.string,
+    }
 )
 SEARCH_LIMIT_MAX = 25
 
@@ -313,6 +330,22 @@ def async_register_services(hass: HomeAssistant) -> None:
             "note": note,
         }
 
+    async def _add_recipe(call: ServiceCall) -> ServiceResponse:
+        fields = dict(call.data)
+        title = fields.pop("title")
+        try:
+            recipe_id = _manager(hass).add_recipe(title, **fields)
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+        return {"recipe_id": recipe_id}
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_ADD_RECIPE,
+        _add_recipe,
+        schema=_ADD_RECIPE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     hass.services.async_register(
         DOMAIN,
         SERVICE_EXPORT_TO_SHOPPING,

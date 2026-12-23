@@ -125,6 +125,48 @@
           "description": "Ile dań zwrócić (1–25)."
         }
       }
+    },
+    "add_recipe": {
+      "name": "Dodaj przepis",
+      "description": "Zapisuje nowy przepis we własnej kolekcji domu.",
+      "fields": {
+        "title": {
+          "name": "Tytuł",
+          "description": "Nazwa dania."
+        },
+        "description": {
+          "name": "Opis",
+          "description": "Krótki opis."
+        },
+        "servings": {
+          "name": "Porcje",
+          "description": "Na ile porcji są podane ilości."
+        },
+        "prep_minutes": {
+          "name": "Przygotowanie (min)",
+          "description": "Czas przygotowania."
+        },
+        "cook_minutes": {
+          "name": "Gotowanie (min)",
+          "description": "Czas gotowania."
+        },
+        "tags": {
+          "name": "Tagi",
+          "description": "Lista tagów."
+        },
+        "ingredients": {
+          "name": "Składniki",
+          "description": "Lista {name, quantity, unit, category, optional}."
+        },
+        "steps": {
+          "name": "Kroki",
+          "description": "Lista kroków."
+        },
+        "source_url": {
+          "name": "Źródło",
+          "description": "Adres przepisu."
+        }
+      }
     }
   }
 }

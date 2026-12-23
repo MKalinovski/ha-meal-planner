@@ -9,5 +9,49 @@
     "abort": {
       "single_instance_allowed": "Meal Planner is already set up."
     }
+  },
+  "services": {
+    "add_recipe": {
+      "name": "Add recipe",
+      "description": "Save a new recipe in the household's own collection.",
+      "fields": {
+        "title": {
+          "name": "Title",
+          "description": "Dish name."
+        },
+        "description": {
+          "name": "Description",
+          "description": "Short description."
+        },
+        "servings": {
+          "name": "Servings",
+          "description": "Servings the quantities are written for."
+        },
+        "prep_minutes": {
+          "name": "Prep minutes",
+          "description": "Preparation time."
+        },
+        "cook_minutes": {
+          "name": "Cook minutes",
+          "description": "Cooking time."
+        },
+        "tags": {
+          "name": "Tags",
+          "description": "List of tags."
+        },
+        "ingredients": {
+          "name": "Ingredients",
+          "description": "List of {name, quantity, unit, category, optional}."
+        },
+        "steps": {
+          "name": "Steps",
+          "description": "List of steps."
+        },
+        "source_url": {
+          "name": "Source URL",
+          "description": "Where the recipe comes from."
+        }
+      }
+    }
   }
 }

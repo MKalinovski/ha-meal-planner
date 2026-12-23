@@ -194,3 +194,54 @@ search_catalog:
           min: 1
           max: 25
           mode: box
+
+add_recipe:
+  name: Add recipe
+  description: Save a new recipe in the household's own collection.
+  fields:
+    title:
+      name: Title
+      required: true
+      example: Pierogi ruskie
+      selector:
+        text:
+    description:
+      name: Description
+      selector:
+        text:
+          multiline: true
+    servings:
+      name: Servings
+      selector:
+        number:
+          min: 1
+          max: 50
+    prep_minutes:
+      name: Prep minutes
+      selector:
+        number:
+          min: 0
+          max: 1440
+    cook_minutes:
+      name: Cook minutes
+      selector:
+        number:
+          min: 0
+          max: 1440
+    tags:
+      name: Tags
+      selector:
+        object:
+    ingredients:
+      name: Ingredients
+      description: "List of {name, quantity, unit, category, optional}."
+      selector:
+        object:
+    steps:
+      name: Steps
+      selector:
+        object:
+    source_url:
+      name: Source URL
+      selector:
+        text:
